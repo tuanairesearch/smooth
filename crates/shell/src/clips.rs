@@ -96,7 +96,6 @@ impl App {
         }
         if !self.remembers(if let StashKind::Text(t) = &c.kind { t } else { "" }) {
             if self.st.cfg.feeds.clipboard {
-                // A password is nobody's business, but that it was copied is good to know.
                 self.tell_copy("");
             }
             return;
@@ -124,7 +123,9 @@ impl App {
         } else if let Some(p) = c.small.filter(|_| shot) {
             self.offer(id, p);
         } else if !shot {
-            let title = self.st.stash.get(id).map(crate::views::clips::title).unwrap_or_default();
+            // Words can be anything, and somebody may be looking on. Pictures and files are named.
+            let named = self.st.stash.get(id).filter(|i| matches!(i.kind, StashKind::Image(_) | StashKind::Files(_)));
+            let title = named.map(crate::views::clips::title).unwrap_or_default();
             self.tell_copy(&title.chars().take(80).collect::<String>());
         }
     }

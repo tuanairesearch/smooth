@@ -340,6 +340,8 @@ pub enum Act {
     Unshelve(Option<u64>),
     CopyCode,
     Day(Date),
+    /// Turn the calendar to that day, by whole months or by weeks. The chosen day stays.
+    Turn(Date, bool),
     Forecast(usize),
     Month,
     EventDelete(usize),
@@ -756,7 +758,9 @@ pub struct State {
 
     // The interface itself.
     pub tab: Tab,
+    /// The chosen day, and the one whose month or week the calendar shows if somebody has turned to another.
     pub day: Date,
+    pub turned: Option<Date>,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
@@ -957,6 +961,7 @@ impl State {
             timer: None,
             tab: Tab::Stash,
             day: Date::of(now),
+            turned: None,
             month: false,
             drafts: Default::default(),
             field: None,
@@ -1527,12 +1532,26 @@ impl State {
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
+    /// A day of the month or the week that the calendar shows.
+    pub fn on_show(&self) -> Date {
+        self.turned.unwrap_or(self.day)
+    }
+    /// Choose a day. The calendar goes there.
+    pub fn choose(&mut self, day: Date) {
+        (self.day, self.turned) = (day, None);
+    }
+    /// Look at another month, or another week, without choosing a day there.
+    pub fn turn_to(&mut self, day: Date, whole: bool) {
+        let begins = |d: Date| if whole { self.month_of(d).0 } else { d.week_start(self.first_day()) };
+        self.turned = Some(day).filter(|d| begins(*d) != begins(self.day));
+    }
     /// The day so many leaves of the calendar further: months when a `whole` one is open, otherwise weeks.
     pub fn leaf(&self, n: i64, whole: bool) -> Date {
+        let day = self.on_show();
         if whole {
-            calendars::further(self.day, n, |d| self.dated(d)?.number.parse().ok()).unwrap_or_else(|| self.day.add_months(n as i32))
+            calendars::further(day, n, |d| self.dated(d)?.number.parse().ok()).unwrap_or_else(|| day.add_months(n as i32))
         } else {
-            self.day.add(n * 7)
+            day.add(n * 7)
         }
     }
     /// The one on show first: it may know about a tray icon.
@@ -1672,6 +1691,16 @@ pub mod tests {
         assert_eq!(st.leaf(-1, false), Date::new(2026, 1, 24));
         assert_eq!([st.leaf(1, true), st.leaf(-2, true)], [Date::new(2026, 2, 28), Date::new(2025, 11, 30)]);
         assert_eq!(st.month_of(st.day), (Date::new(2026, 1, 1), 31));
+        // To look at other months chooses no day there, and back in its own it is as before.
+        st.choose(Date::new(2026, 12, 1));
+        st.turn_to(st.leaf(1, true), true);
+        assert_eq!((st.day, st.on_show()), (Date::new(2026, 12, 1), Date::new(2027, 1, 1)));
+        st.turn_to(st.leaf(-1, true), true);
+        assert_eq!((st.day, st.turned), (Date::new(2026, 12, 1), None));
+        st.turn_to(st.leaf(-2, true), true);
+        assert_eq!((st.day, st.on_show()), (Date::new(2026, 12, 1), Date::new(2026, 10, 1)));
+        st.choose(Date::new(2026, 10, 9));
+        assert_eq!((st.day, st.on_show()), (Date::new(2026, 10, 9), Date::new(2026, 10, 9)));
         // The months of Iran begin between ours: this is 31 Ordibehesht, and Mehr has only 30 days.
         st.cfg.general.calendar = Calendar::Persian;
         st.day = Date::new(2026, 5, 21);

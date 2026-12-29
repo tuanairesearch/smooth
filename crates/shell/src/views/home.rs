@@ -46,7 +46,7 @@ fn weeks(st: &State) -> usize {
     if !st.month {
         return 1;
     }
-    let (first, len) = st.month_of(st.day);
+    let (first, len) = st.month_of(st.on_show());
     let start = first.week_start(st.first_day());
     ((first.days() - start.days() + len) as usize).div_ceil(7)
 }
@@ -649,11 +649,11 @@ pub struct Leaf {
     pub first: Date,
     pub weeks: usize,
     pub whole: bool,
-    /// The month of the chosen day: when it begins and how many days it has.
+    /// The month on show: when it begins and how many days it has.
     month: (Date, i64),
     /// A press on the title shows the whole month, or only a week.
     folds: bool,
-    /// The cell of the chosen day.
+    /// The cell of the chosen day, if that is in sight.
     pub chosen: Option<Rect>,
 }
 impl Leaf {
@@ -687,7 +687,7 @@ impl Leaf {
     }
 }
 fn title_width(ui: &Ui) -> f32 {
-    ui.p.measure(&ui.st.month_year(ui.st.day), 14.0, 600) + 34.0
+    ui.p.measure(&ui.st.month_year(ui.st.on_show()), 14.0, 600) + 34.0
 }
 /// What a leaf is called.
 pub fn leaf_title(ui: &mut Ui, leaf: &Leaf) {
@@ -698,9 +698,9 @@ pub fn leaf_title(ui: &mut Ui, leaf: &Leaf) {
         ui.p.icon(if st.month { g::UP } else { g::DOWN }, t.cut_right(20.0), 10.0, c.dim);
         head.cut_left(8.0);
     }
-    ui.text(&st.month_year(st.day), t, 14.0, 600, c.text);
-    // What the chosen day is called in the second calendar, if that fits.
-    if let Some(d) = st.second(st.day).filter(|d| ui.p.measure(&d.full, 12.0, 400) <= head.w) {
+    ui.text(&st.month_year(st.on_show()), t, 14.0, 600, c.text);
+    // What the chosen day is called in the second calendar, if that fits. Beside another month it would be out of place.
+    if let Some(d) = st.second(st.day).filter(|_| st.turned.is_none()).filter(|d| ui.p.measure(&d.full, 12.0, 400) <= head.w) {
         ui.text(&d.full, head, 12.0, 400, c.faint);
     }
 }
@@ -754,10 +754,10 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
     let today = st.today();
     ui.out.leaves = Some(rect(a.x, a.y, a.w, 34.0 + 22.0 + weeks as f32 * WEEK));
     let mut head = a.cut_top(34.0);
-    let step = |n: i64| Act::Day(st.leaf(n, whole));
+    let step = |n: i64| Act::Turn(st.leaf(n, whole), whole);
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::DOWN, tr("Later"), step(1));
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::UP, tr("Earlier"), step(-1));
-    if st.day != today {
+    if st.day != today || st.turned.is_some() {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
     if fixed.is_none() {
@@ -766,8 +766,8 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
         ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
     }
 
-    let month = st.month_of(st.day);
-    let first = if whole { month.0 } else { st.day }.week_start(st.first_day());
+    let month = st.month_of(st.on_show());
+    let first = if whole { month.0 } else { st.on_show() }.week_start(st.first_day());
     let names = a.cut_top(22.0).columns(7, 4.0);
     for (i, r) in names.into_iter().enumerate() {
         ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
@@ -786,6 +786,7 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
         }
     }
     ui.out.leaf = Some(leaf);
+    let in_sight = leaf.chosen.is_some();
     a.cut_top(8.0);
     let list = a.cut_top(events as f32 * EVENT);
     match st.agenda(st.day).len() {
@@ -794,7 +795,14 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
     }
     a.cut_top(8.0);
     let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
-    ui.field(a.cut_top(40.0), Field::Agenda, hint, Some(g::ADD), 13.0);
+    // "This day" would be anybody's guess while another month is on show, so it is named.
+    let named = (!in_sight && st.day != today).then(|| {
+        // What follows the first colon, but not that of the time.
+        let example = hint.match_indices([':', '\u{ff1a}']).find(|(i, _)| !hint[..*i].ends_with(|c: char| c.is_ascii_digit()));
+        let day = st.long_date(st.day);
+        example.map_or(day.clone(), |(i, colon)| pair(&day, hint[i + colon.len()..].trim()))
+    });
+    ui.field(a.cut_top(40.0), Field::Agenda, named.as_deref().unwrap_or(hint), Some(g::ADD), 13.0);
 }
 
 /// Where a row of the list of the day is.
@@ -881,8 +889,17 @@ mod tests {
         assert_eq!(first.week(weeks as usize), shared);
         assert!(first.outside(shared) != later.outside(shared));
         assert_eq!(first.weeks_to(&leaf(400)), None, "too far to go there week by week");
-        let on = later.chosen.expect("the chosen day is always in sight");
+        let on = later.chosen.expect("the calendar goes where a day is chosen");
         assert!(later.area.contains(on.cx(), on.cy()));
+        // Whoever only turns the leaves chooses nothing there.
+        let chosen = st.day;
+        let mut turned = |day: Date| {
+            st.turn_to(day, true);
+            let size = month_size(&st, ctx);
+            easel.draw(&st, ctx, size, month).leaf.unwrap()
+        };
+        assert!(turned(chosen.add(70)).chosen.is_none());
+        assert!(turned(chosen).chosen.is_some());
     }
     #[test]
     fn many_notifications_do_not_push_the_button_to_clear_them_out_of_sight() {

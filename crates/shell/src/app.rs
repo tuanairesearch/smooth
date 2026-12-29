@@ -2919,7 +2919,7 @@ impl App {
                 if !self.st.cfg.home.media && self.st.tab == Tab::Lyrics {
                     self.st.tab = Tab::Stash;
                 }
-                self.st.day = self.st.today();
+                self.st.choose(self.st.today());
                 self.st.unfolded = None;
                 self.st.now = util::local_now();
             }

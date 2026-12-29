@@ -1172,7 +1172,7 @@ impl App {
             let steps = self.turned / 120;
             if steps != 0 {
                 self.turned -= steps * 120;
-                self.st.day = self.st.leaf(-steps as i64, whole);
+                self.st.turn_to(self.st.leaf(-steps as i64, whole), whole);
                 self.dirty |= topic::VIEW;
             }
             return;
@@ -2221,7 +2221,8 @@ impl App {
                 }));
                 let on_pill = load != Load::Other && matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && matches!(self.panel(), None | Some(What::Player)) && self.st.cfg.home.stash {
-                    (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
+                    self.st.tab = Tab::Stash;
+                    self.st.choose(self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
                         self.open_soft(What::Home, m, r);
                     }

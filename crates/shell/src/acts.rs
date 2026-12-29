@@ -486,7 +486,11 @@ impl App {
             }
 
             Act::Day(d) => {
-                self.st.day = d;
+                self.st.choose(d);
+                self.dirty |= topic::VIEW;
+            }
+            Act::Turn(d, whole) => {
+                self.st.turn_to(d, whole);
                 self.dirty |= topic::VIEW;
             }
             Act::Forecast(n) => {
@@ -497,6 +501,7 @@ impl App {
                 // The one for a to-do may have to leave.
                 self.set_field(None);
                 self.st.month ^= true;
+                self.st.turn_to(self.st.on_show(), self.st.month);
                 self.dirty |= topic::VIEW;
             }
             Act::EventDelete(i) => {
@@ -1037,7 +1042,7 @@ impl App {
                         self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)) });
                         self.events_changed();
                         if f == Field::Todo {
-                            self.st.day = day;
+                            self.st.choose(day);
                         }
                         self.written = Some(self.st.own.len() - 1);
                     }

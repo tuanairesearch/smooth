@@ -206,6 +206,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
         }
         "calendar" => What::Calendar,
+        "calendar-turned" => {
+            st.turn_to(st.leaf(2, true), true);
+            What::Calendar
+        }
+        "calendar-before" => {
+            // The first days of a month are at the end of the one before, and the chosen one is among them.
+            st.choose(Date::new(st.day.y, st.day.m, 1));
+            st.turn_to(st.leaf(-1, true), true);
+            What::Calendar
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;

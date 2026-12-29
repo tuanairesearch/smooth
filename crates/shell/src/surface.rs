@@ -417,9 +417,12 @@ struct Week {
     host: ContainerVisual,
     days: Layer,
 }
-/// The mark of the chosen day, and the day on it.
+/// The mark of the chosen day, and the day on it. It has its place on the strip, so it rolls away with its day and comes back
+/// with it.
 struct Stamp {
     host: ContainerVisual,
+    /// The first of the weeks it can go to, and how many there are.
+    home: (i64, usize),
     mark: Frame,
     day: Option<(Date, Layer)>,
 }
@@ -433,6 +436,7 @@ struct Leaves {
     strip: ContainerVisual,
     weeks: Vec<Week>,
     stamp: Stamp,
+    chosen: Date,
     head: ContainerVisual,
     title: (String, Layer),
     /// When it has stopped, and the weeks that are out of sight can go.
@@ -458,7 +462,7 @@ impl Leaves {
             root.Children()?.InsertAbove(v, below)?;
         }
         let stamp = Self::stamp(cx, &strip, &at, 0)?;
-        let mut new = Leaves { at, slot: 0, window, strip, weeks: vec![], stamp, head, title: (String::new(), title), rests: None };
+        let mut new = Leaves { at, slot: 0, window, strip, weeks: vec![], stamp, chosen: cx.st.day, head, title: (String::new(), title), rests: None };
         new.place(cx)?;
         glide(&new.strip, Self::over(cx), new.up(cx), None)?;
         new.fill(cx, 0, at.weeks as i64, false)?;
@@ -485,7 +489,7 @@ impl Leaves {
         mark.visual.SetOffset(Vector3 { X: -over, Y: -over, Z: 0.0 })?;
         host.Children()?.InsertAtTop(&mark.visual)?;
         strip.Children()?.InsertAtTop(&host)?;
-        Ok(Stamp { host, mark, day: None })
+        Ok(Stamp { host, home: (slot, at.weeks), mark, day: None })
     }
     /// The buttons beside the title come and go, and what is above it can become larger.
     fn place(&self, cx: &Cx) -> Result<()> {
@@ -519,7 +523,7 @@ impl Leaves {
     }
     /// Write what it is called. `from`: how far away the new name starts when it is another one.
     fn name(&mut self, cx: &Cx, from: f32, gone: &mut Gone) -> Result<()> {
-        let (at, name) = (self.at, cx.st.month_year(cx.st.day));
+        let (at, name) = (self.at, cx.st.month_year(cx.st.on_show()));
         let (time, on) = (cx.motion.content_in(), cx.motion.roll());
         if from != 0.0 && self.title.0 != name {
             let new = cx.gfx.layer()?;
@@ -543,11 +547,26 @@ impl Leaves {
             paint_part(cx, &w.days, r.w, r.h, |ui| views::home::leaf_week(ui, &at, w.first))?;
         }
         self.name(cx, 0.0, gone)?;
+        let other = std::mem::replace(&mut self.chosen, cx.st.day) != cx.st.day;
         let sized = (was.area.w, was.area.h) != (at.area.w, at.area.h);
-        if sized {
+        if sized || other && self.stamp.home != (self.slot, at.weeks) {
             self.renew(cx)?;
+            if let Some(from) = was.chosen.filter(|_| other && !sized) {
+                // It sets out from the day before.
+                self.mark(cx, from.offset(at.area.x - was.area.x, at.area.y - was.area.y), None)?;
+            }
         }
-        self.choose(cx, gone, !sized)
+        if !other && !sized {
+            // It is where it was, in sight or not.
+            let cell = self.stamp.day.as_ref().zip(at.chosen);
+            return cell.map_or(Ok(()), |((_, l), r)| paint_part(cx, l, r.w, r.h, views::home::leaf_day));
+        }
+        let from_afar = was.chosen.is_none();
+        self.choose(cx, gone, !sized && !from_afar)?;
+        if from_afar && !sized {
+            self.press(cx, Duration::ZERO)?;
+        }
+        Ok(())
     }
     /// A mark for the place where the leaf is now, instead of the old one.
     fn renew(&mut self, cx: &Cx) -> Result<()> {
@@ -595,11 +614,14 @@ impl Leaves {
         glide(&self.strip, Self::over(cx), self.up(cx), m.roll())?;
         self.rests = Some(Instant::now() + m.rolls());
         self.name(cx, way as f32 * (14.0 * cx.scale).round(), gone)?;
-        let same = near.is_some() && self.stamp.day.as_ref().is_some_and(|d| d.0 == cx.st.day);
-        if same {
-            // It is on the same day of the strip as before.
-            self.renew(cx)?;
-            return self.choose(cx, gone, false);
+        let other = std::mem::replace(&mut self.chosen, cx.st.day) != cx.st.day;
+        if near.is_some() && !other {
+            // The days are only looked through: the mark stays on its own, and comes into sight with it.
+            if self.stamp.day.is_none() && at.chosen.is_some() {
+                self.renew(cx)?;
+                self.choose(cx, gone, false)?;
+            }
+            return Ok(());
         }
         // The old one rolls away with its day.
         let new = Self::stamp(cx, &self.strip, &at, self.slot)?;
@@ -607,23 +629,30 @@ impl Leaves {
         fade(&old.host, None, 0.0, m.content_in(), Duration::ZERO)?;
         gone.push((self.strip.clone(), old.host.cast()?, Instant::now() + m.content_in()));
         self.choose(cx, gone, false)?;
-        self.press(cx, m.content_in())
+        if other {
+            self.press(cx, m.content_in())?;
+        }
+        Ok(())
+    }
+    /// Bring the mark to a cell of the leaf.
+    fn mark(&self, cx: &Cx, cell: Rect, on: Option<Spring>) -> Result<()> {
+        let (k, over) = (cx.scale, Self::over(cx));
+        let a = px(self.at.area, k);
+        let q = px(cell.center(views::home::DAY, views::home::DAY), k).offset(over - a.x, over - a.y);
+        self.stamp.mark.go(q, 12.0 * k, on, Duration::ZERO)
     }
     /// Put the mark on the chosen day.
     fn choose(&mut self, cx: &Cx, gone: &mut Gone, glides: bool) -> Result<()> {
-        let k = cx.scale;
-        let (a, over) = (px(self.at.area, k), Self::over(cx));
+        let Some(cell) = self.at.chosen else { return Ok(()) };
+        self.mark(cx, cell, cx.motion.panel().filter(|_| glides))?;
+        let a = px(self.at.area, cx.scale);
+        let r = px(cell, cx.scale).offset(-a.x, -a.y);
         let out = cx.motion.content_out();
-        let (day, s) = (cx.st.day, &mut self.stamp);
-        if let Some((_, old)) = s.day.take_if(|d| d.0 != day || self.at.chosen.is_none()) {
+        let s = &mut self.stamp;
+        if let Some((_, old)) = s.day.take_if(|d| d.0 != cx.st.day) {
             fade(&old.visual, None, 0.0, out, Duration::ZERO)?;
             gone.push((s.host.clone(), old.visual.cast()?, Instant::now() + out));
         }
-        let Some(cell) = self.at.chosen else { return s.mark.hide(out) };
-        let r = px(cell, k).offset(-a.x, -a.y);
-        let q = px(cell.center(views::home::DAY, views::home::DAY), k).offset(over - a.x, over - a.y);
-        s.mark.color(cx.gfx, cx.st.pal.accent)?;
-        s.mark.go(q, 12.0 * k, cx.motion.panel().filter(|_| glides), Duration::ZERO)?;
         if s.day.is_none() {
             let l = cx.gfx.layer()?;
             glide(&l.visual, r.x, r.y, None)?;
@@ -632,7 +661,7 @@ impl Leaves {
                 // Not before the mark is there: on it the day is written in another colour.
                 fade(&l.visual, Some(0.0), 1.0, cx.motion.content_in(), out)?;
             }
-            s.day = Some((day, l));
+            s.day = Some((cx.st.day, l));
         }
         s.day.as_ref().map_or(Ok(()), |(_, l)| paint_part(cx, l, cell.w, cell.h, views::home::leaf_day))
     }
