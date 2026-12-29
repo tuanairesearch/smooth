@@ -340,6 +340,8 @@ pub struct App {
     pub key_used: bool,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
     pub soft: bool,
+    /// The pointer has been on that panel.
+    pub been: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
     active: bool,
@@ -535,6 +537,7 @@ impl App {
             focus: None,
             focus_name: String::new(),
             soft: false,
+            been: false,
             before: 0,
             passing: None,
             active: false,
@@ -2871,6 +2874,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.been &= self.soft && self.panel() == Some(&what);
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;

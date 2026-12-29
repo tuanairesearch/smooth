@@ -219,6 +219,16 @@ fn within(ctx: Ctx, r: Rect) -> Rect {
     let near = |at: f32, room: f32| at.clamp(MARGIN, (room - MARGIN).max(MARGIN));
     rect(near(r.x, ctx.w - r.w), near(r.y, ctx.h - r.h), r.w, r.h)
 }
+/// Push something along the edge until what it was opened from is within its sides, and so is the pointer that is still there.
+pub fn reach(ctx: Ctx, r: Rect, from: Rect) -> Rect {
+    const IN: f32 = 20.0;
+    let (least, most) = (from.right() + IN - r.w, from.x - IN);
+    if least > most {
+        return r;
+    }
+    let x = r.x.clamp(least, most).clamp(MARGIN, (ctx.w - r.w - MARGIN).max(MARGIN));
+    rect(x.round(), r.y, r.w, r.h)
+}
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let (edge, inset) = (st.cfg.bar.edge, inset(st, ctx.monitor));
     let ((width, height), (len, deep)) = (edge.turn((ctx.w, ctx.h)), edge.turn(size));
@@ -393,6 +403,20 @@ mod tests {
                 st.cfg.pill.on_top = true;
             }
         }
+    }
+    #[test]
+    fn what_a_long_pill_opens_comes_to_the_pointer() {
+        let (ctx, _) = screen(1920.0, 1080.0);
+        let card = rect(770.0, 8.0, 380.0, 260.0);
+        // At both ends of a pill that is longer than the card, and in its middle.
+        for (x, moved) in [(1190.0, true), (690.0, true), (940.0, false)] {
+            let from = rect(x, 16.0, 45.0, 30.0);
+            let r = reach(ctx, card, from);
+            assert!(r.x < from.x && from.right() < r.right() && (r.y, r.w, r.h) == (card.y, card.w, card.h), "{r:?}");
+            assert_eq!(r.x != card.x, moved);
+        }
+        // All of the pill was pressed: it opens in its middle.
+        assert_eq!(reach(ctx, card, rect(700.0, 8.0, 520.0, 46.0)), card);
     }
     #[test]
     fn a_card_in_a_corner_is_clear_of_the_bar() {

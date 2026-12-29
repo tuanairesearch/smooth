@@ -89,7 +89,11 @@ pub fn arrange(st: &State, sh: &Shared, ctx: &mut Ctx, open: Option<&Panel>, gro
     if st.no_place.get() == Some(ctx.monitor) {
         st.no_place.set(None);
     }
-    let places = layout::islands(st, sh, ctx, grown);
+    let mut places = layout::islands(st, sh, ctx, grown);
+    // The card of a screenshot is there to be dragged at once, and can be narrower than the pill was.
+    if let Some(p) = open.filter(|p| p.what == What::Shot && st.cfg.pill_up() && grown.is_some_and(|g| g.0 == Island::Pill)) {
+        places.iter_mut().filter(|i| i.0 == Island::Pill).for_each(|i| i.1 = layout::reach(*ctx, i.1, p.from));
+    }
     let pill = places.iter().find(|p| p.0 == Island::Pill && st.pill_lies(ctx.monitor)).map(|p| p.1);
     let Some((p, b)) = open.zip(pill) else { return places };
     let a = place_of(st, sh, *ctx, &Panel { from: layout::anchored(&p.what, p.from, &places), ..p.clone() }, None);

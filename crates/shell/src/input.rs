@@ -539,6 +539,8 @@ impl App {
         // The pictures of its windows are what one points at an app for.
         let rest = if calling { 1000 } else { [450, 250][windows.is_some() as usize] };
         if self.soft {
+            // The island that it comes out of is not yet the panel.
+            self.been |= hit.is_some_and(|(w, s, _)| self.index(w).and_then(|n| self.screens[n].surface(s)).is_some_and(|f| Some(&f.what) == self.panel()));
             let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
             match (&windows, self.panel()) {
                 (Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
@@ -548,7 +550,7 @@ impl App {
                     self.after(Tick::Tip, 60);
                 }
                 _ if over_it => self.cancel(Tick::Unhover),
-                _ => self.after(Tick::Unhover, 260),
+                _ => self.after(Tick::Unhover, self.patience()),
             }
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
                 self.after(Tick::Tip, rest);
@@ -558,6 +560,15 @@ impl App {
             self.after(Tick::Tip, 140);
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
+        }
+    }
+    /// How long a panel stays that leaves with the pointer, once that is not on it. A screenshot is taken by the hand, which
+    /// may miss it at first or slip off, and if it has not even been there, it is surely on its way.
+    fn patience(&self) -> u64 {
+        match (self.panel(), self.been) {
+            (Some(What::Shot), true) => 1000,
+            (Some(What::Shot), false) => RESTS.as_millis() as u64,
+            _ => 260,
         }
     }
     fn hide_tip(&mut self) {

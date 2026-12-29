@@ -925,13 +925,13 @@ impl Page {
                 self.drop_part(&f.visual);
             }
         }
-        // An island a little different: the new picture is there before the old one goes, so what is in both does not move.
+        // An island a little different: only what is new on it changes. What is in both has a place of its own, see `settle`.
         let soft = swap && matches!(w, What::Island(_)) && !cx.motion.content_in().is_zero();
         if soft {
             let new = cx.gfx.layer()?;
             self.root.Children()?.InsertAbove(&new.visual, &self.chrome.visual)?;
             let old = std::mem::replace(&mut self.chrome, new);
-            fade(&self.chrome.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+            Self::soften(cx, &self.chrome.visual)?;
             glide(&old.visual, wider * ax, higher * ay, None)?;
             self.part_out(cx, self.root.clone(), old.visual.cast()?, true)?;
         }
@@ -1003,14 +1003,18 @@ impl Page {
         Ok(())
     }
 
+    /// Something else is said in the pill: it comes when what was there is almost gone, or one could read both at once.
+    fn soften(cx: &Cx, v: &impl Interface) -> Result<()> {
+        fade(v, Some(0.0), 1.0, cx.motion.content_in(), cx.motion.content_out().mul_f32(0.6))
+    }
     /// Take a part away. `soft`: while another one comes in its place.
     fn part_out(&mut self, cx: &Cx, host: ContainerVisual, v: Visual, soft: bool) -> Result<()> {
         if !soft {
             return host.Children()?.Remove(&v);
         }
-        let time = cx.motion.content_in();
-        fade(&v, None, 0.0, time, time.mul_f32(0.5))?;
-        self.gone.push((host, v, Instant::now() + time.mul_f32(1.5)));
+        let time = cx.motion.content_out();
+        fade(&v, None, 0.0, time, Duration::ZERO)?;
+        self.gone.push((host, v, Instant::now() + time));
         Ok(())
     }
 
@@ -1040,11 +1044,11 @@ impl Page {
                     host.Children()?.InsertAtTop(&layer.visual)?;
                     self.still.Children()?.InsertAtTop(&host)?;
                     host.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: r.h / 2.0, Z: 0.0 })?;
-                    if soft {
+                    if soft && matches!(x.shows, Bit::Words(_)) {
+                        Self::soften(cx, &host)?;
+                    } else if soft {
                         fade(&host, Some(0.0), 1.0, time, Duration::ZERO)?;
-                        if !matches!(x.shows, Bit::Words(_)) {
-                            scale(&host, cx.motion.bounce().map(|_| 0.5), 1.0, cx.motion.bounce(), Duration::ZERO)?;
-                        }
+                        scale(&host, cx.motion.bounce().map(|_| 0.5), 1.0, cx.motion.bounce(), Duration::ZERO)?;
                     }
                     Held { kind, host, layer, look: look.clone(), w: r.w }
                 }
@@ -1052,10 +1056,18 @@ impl Page {
             if h.look != look && !time.is_zero() {
                 let new = cx.gfx.layer()?;
                 h.host.Children()?.InsertAtTop(&new.visual)?;
-                fade(&new.visual, Some(0.0), 1.0, time, Duration::ZERO)?;
-                let old = std::mem::replace(&mut h.layer, new);
-                fade(&old.visual, None, 0.0, time, Duration::ZERO)?;
-                self.gone.push((h.host.clone(), old.visual.cast()?, Instant::now() + time));
+                let old = std::mem::replace(&mut h.layer, new).visual;
+                if matches!(x.shows, Bit::Words(_)) {
+                    Self::soften(cx, &h.layer.visual)?;
+                    let out = cx.motion.content_out();
+                    fade(&old, None, 0.0, out, Duration::ZERO)?;
+                    self.gone.push((h.host.clone(), old.cast()?, Instant::now() + out));
+                } else {
+                    // One picture in the place of another.
+                    fade(&h.layer.visual, Some(0.0), 1.0, time, Duration::ZERO)?;
+                    fade(&old, None, 0.0, time, Duration::ZERO)?;
+                    self.gone.push((h.host.clone(), old.cast()?, Instant::now() + time));
+                }
             }
             (h.look, h.w) = (look, r.w);
             paint_part(cx, &h.layer, x.r.w, x.r.h, |ui| views::piece(ui, &x.shows))?;
@@ -1112,7 +1124,7 @@ impl Page {
                         }
                         let w = Wave::new(cx.gfx, r, c)?;
                         if soft {
-                            fade(&w.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                            Self::soften(cx, &w.visual)?;
                         }
                         still.Children()?.InsertAtTop(&w.visual)?;
                         self.wave = Some((r, c, w));
@@ -1134,7 +1146,7 @@ impl Page {
                     }
                     let m = Marquee::new(cx.gfx, r, k, &t, s, cx.st.rtl && reads_rtl(&t))?;
                     if soft {
-                        fade(&m.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                        Self::soften(cx, &m.visual)?;
                     }
                     kids.InsertAtTop(&m.visual)?;
                     self.marquee = Some((r, t, m));
@@ -1171,7 +1183,7 @@ impl Page {
                     }
                     let v = Verse::new(cx.gfx, r, follows)?;
                     if soft {
-                        fade(&v.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                        Self::soften(cx, &v.visual)?;
                     }
                     still.Children()?.InsertAtTop(&v.visual)?;
                     self.verse = Some((r, String::new(), v));
