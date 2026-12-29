@@ -24,6 +24,31 @@ fn time(s: &str) -> Option<f64> {
     let s: f64 = rest.trim().replacen(':', ".", 1).parse().ok()?;
     (s.is_finite() && (0.0..60.0).contains(&s)).then_some(m as f64 * 60.0 + s)
 }
+/// What is sung in a line. Some files also say when each word is, as in `{agent:v1}<00:01.88>One <00:02.08>two`, and who sings it.
+fn words(line: &str) -> String {
+    let mut rest = line.trim();
+    // Only at the beginning, and only what looks like such a mark: braces can be a part of the words.
+    while let Some((mark, after)) = rest.strip_prefix('{').and_then(|r| r.split_once('}')) {
+        let known = mark.split_once(':').is_some_and(|(k, v)| !k.is_empty() && k.chars().all(|c| c.is_ascii_lowercase()) && !v.contains(char::is_whitespace));
+        if !known {
+            break;
+        }
+        rest = after.trim_start();
+    }
+    let mut out = String::with_capacity(rest.len());
+    while let Some(i) = rest.find(['<', '[']) {
+        let close = if rest[i..].starts_with('<') { '>' } else { ']' };
+        out.push_str(&rest[..i]);
+        // A heart stays one, and so does what is only in brackets.
+        let mark = rest[i + 1..].split_once(close).filter(|(t, _)| time(t).is_some());
+        rest = mark.map_or(&rest[i + 1..], |(_, after)| after);
+        if mark.is_none() {
+            out.push(if close == '>' { '<' } else { '[' });
+        }
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
 /// Lines like `[01:02.50] words`, with several times in front if they are sung again.
 pub fn parse(lrc: &str) -> Vec<Line> {
     let (mut out, mut offset) = (vec![], 0.0);
@@ -39,7 +64,10 @@ pub fn parse(lrc: &str) -> Vec<Line> {
             }
             rest = after.trim_start();
         }
-        out.extend(times.into_iter().map(|at| Line { at, text: rest.trim().to_string() }));
+        if !times.is_empty() {
+            let text = words(rest);
+            out.extend(times.into_iter().map(|at| Line { at, text: text.clone() }));
+        }
     }
     // A positive offset means the words come sooner.
     out.iter_mut().for_each(|l| l.at = (l.at - offset).max(0.0));
@@ -110,6 +138,25 @@ mod tests {
         assert_eq!(l, want.map(|(at, text)| Line { at, text: text.into() }));
         assert_eq!(parse("[offset:500]\n[00:02.00]a\n[00:00.10]b").iter().map(|l| l.at).collect::<Vec<_>>(), [0.0, 1.5]);
         assert_eq!([0.0, 12.5, 29.0, 500.0].map(|t| line_at(&l, t)), [None, Some(0), Some(1), Some(3)]);
+    }
+    #[test]
+    fn leaves_out_when_each_word_is_sung() {
+        for (line, want) in [
+            ("{agent:v1}<00:01.88>One <00:02.08>two <00:02.52>three, <00:03.50>four", "One two three, four"),
+            ("{agent:v2} <00:10.10> One  <00:10.20> two <00:10.74>", "One two"),
+            // Nobody puts spaces there in Japanese.
+            ("<00:01.00>\u{6b4c}<00:01.50>\u{8a5e}", "\u{6b4c}\u{8a5e}"),
+            ("One [00:02.08]two [00:02.52]three", "One two three"),
+            // What is no time belongs to the words.
+            ("<00:05.28>I <00:05.44><3 <00:05.60>you", "I <3 you"),
+            ("One <two> [three] {four} <", "One <two> [three] {four} <"),
+            ("{four: five} six", "{four: five} six"),
+            ("{agent:v1}", ""),
+            ("<00:01.00>\u{102}m <00:02.00>ch\u{e3}", "\u{102}m ch\u{e3}"),
+        ] {
+            assert_eq!(words(line), want, "{line}");
+            assert_eq!(parse(&format!("[00:01.88]{line}")), [Line { at: 1.88, text: want.into() }]);
+        }
     }
     #[test]
     fn asks_for_the_song_itself() {
