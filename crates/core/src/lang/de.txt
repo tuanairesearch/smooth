@@ -953,3 +953,6 @@ Back to the bar = Zurück in die Leiste
 At the top of the screen = Am oberen Bildschirmrand
 It leaves the bar and opens downwards, like a dynamic island = Sie verlässt die Leiste und öffnet sich nach unten, wie eine dynamische Insel
 Point at the music to open the player = Player öffnen, wenn man auf die Musik zeigt
+Repeat is off = Wiederholung ist aus
+Everything repeats = Alles wird wiederholt
+This song repeats = Dieser Titel wird wiederholt

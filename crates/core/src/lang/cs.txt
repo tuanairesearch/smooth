@@ -953,3 +953,6 @@ Back to the bar = Zpět do lišty
 At the top of the screen = U horního okraje obrazovky
 It leaves the bar and opens downwards, like a dynamic island = Opustí lištu a otevírá se dolů jako dynamický ostrov
 Point at the music to open the player = Přehrávač se otevře po najetí na hudbu
+Repeat is off = Opakování je vypnuté
+Everything repeats = Opakuje se vše
+This song repeats = Opakuje se tato skladba

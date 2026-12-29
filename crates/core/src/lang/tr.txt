@@ -957,3 +957,6 @@ Back to the bar = Çubuğa geri al
 At the top of the screen = Ekranın üstünde
 It leaves the bar and opens downwards, like a dynamic island = Çubuktan ayrılır ve dinamik bir ada gibi aşağı doğru açılır
 Point at the music to open the player = Müziğin üzerine gelince oynatıcıyı aç
+Repeat is off = Tekrar kapalı
+Everything repeats = Hepsi tekrarlanıyor
+This song repeats = Bu şarkı tekrarlanıyor

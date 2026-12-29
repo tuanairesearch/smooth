@@ -956,3 +956,6 @@ Back to the bar = バーに戻す
 At the top of the screen = 画面の上に表示
 It leaves the bar and opens downwards, like a dynamic island = バーを離れ、ダイナミックアイランドのように下へ開きます
 Point at the music to open the player = 音楽にポインターを合わせてプレーヤーを開く
+Repeat is off = リピートはオフ
+Everything repeats = すべてリピート
+This song repeats = この曲をリピート

@@ -954,3 +954,6 @@ Back to the bar = Вернуть на панель
 At the top of the screen = У верхнего края экрана
 It leaves the bar and opens downwards, like a dynamic island = Покидает панель и открывается вниз, как динамический остров
 Point at the music to open the player = Открывать плеер при наведении на музыку
+Repeat is off = Повтор выключен
+Everything repeats = Повторяется всё
+This song repeats = Повторяется эта песня

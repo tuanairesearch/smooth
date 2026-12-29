@@ -954,3 +954,6 @@ Back to the bar = Vissza a sávba
 At the top of the screen = A képernyő tetején
 It leaves the bar and opens downwards, like a dynamic island = Elhagyja a sávot, és lefelé nyílik, mint egy dinamikus sziget
 Point at the music to open the player = A zenére mutatva megnyílik a lejátszó
+Repeat is off = Az ismétlés ki van kapcsolva
+Everything repeats = Minden ismétlődik
+This song repeats = Ez a dal ismétlődik

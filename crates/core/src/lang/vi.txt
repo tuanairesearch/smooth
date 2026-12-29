@@ -958,3 +958,6 @@ Back to the bar = Trả về thanh
 At the top of the screen = Ở mép trên màn hình
 It leaves the bar and opens downwards, like a dynamic island = Rời khỏi thanh và mở xuống dưới, như một dynamic island
 Point at the music to open the player = Đưa chuột vào nhạc để mở trình phát
+Repeat is off = Đang tắt lặp lại
+Everything repeats = Lặp lại tất cả
+This song repeats = Lặp lại bài này

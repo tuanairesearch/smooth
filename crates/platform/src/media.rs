@@ -1,17 +1,36 @@
 //! What is playing, from whichever app plays it.
 use crate::image::{self, Pixels};
 use crate::Post;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
+use windows::Media::MediaPlaybackAutoRepeatMode as Mode;
 use windows::Storage::Streams::*;
 use windows_future::{AsyncStatus, IAsyncOperation};
 
 type Session = GlobalSystemMediaTransportControlsSession;
 type Manager = GlobalSystemMediaTransportControlsSessionManager;
+
+/// What a player does at the end of a song, or of the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repeat {
+    Off,
+    All,
+    One,
+}
+impl Repeat {
+    /// The one after it, as the button of most players goes through them.
+    pub fn next(self) -> Repeat {
+        match self {
+            Repeat::Off => Repeat::All,
+            Repeat::All => Repeat::One,
+            Repeat::One => Repeat::Off,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Track {
@@ -27,6 +46,8 @@ pub struct Track {
     pub can_next: bool,
     pub can_prev: bool,
     pub can_seek: bool,
+    /// `None`: this player does not let anyone else change that.
+    pub repeat: Option<Repeat>,
     /// Its place among all that offer something to play, and how many these are.
     pub source: Option<usize>,
     pub sources: usize,
@@ -50,7 +71,7 @@ impl PartialEq for Track {
         same_cover
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek)
-            && (self.source, self.sources) == (o.source, o.sources)
+            && (self.repeat, self.source, self.sources) == (o.repeat, o.source, o.sources)
             && (self.now() - o.now()).abs() < 1.5
     }
 }
@@ -67,6 +88,7 @@ pub enum Cmd {
     Next,
     Prev,
     Seek(f64),
+    Repeat(Repeat),
     /// Follow the one in this place.
     Source(usize),
     Players,
@@ -182,6 +204,34 @@ fn gather(first: Cmd, rx: &Receiver<Cmd>) -> (News, Option<Cmd>) {
             Err(_) => return (news, None),
         }
     }
+}
+
+/// Milliseconds after a song may have changed at which its title is looked at again. Windows can still have the one before when
+/// the player says that there is another, and nobody says anything later: the wrong song would stay until the next one.
+const AGAIN: [u64; 5] = [150, 400, 1000, 2500, 6000];
+
+/// Whether the title that was read is to be trusted.
+#[derive(Clone, Copy, Debug, Default)]
+struct Doubt(Option<(Instant, usize)>);
+impl Doubt {
+    fn begin(now: Instant) -> Doubt {
+        Doubt(Some((now, 0)))
+    }
+    /// When to look the next time.
+    fn due(self) -> Option<Instant> {
+        self.0.map(|(since, n)| since + Duration::from_millis(AGAIN[n]))
+    }
+    /// Is that now? Looks that were missed are not made up for.
+    fn look(&mut self, now: Instant) -> bool {
+        let Some((since, n)) = self.0 else { return false };
+        let past = AGAIN[n..].iter().take_while(|ms| since + Duration::from_millis(**ms) <= now).count();
+        self.0 = Some((since, n + past)).filter(|d| d.1 < AGAIN.len());
+        past > 0
+    }
+}
+/// Whether the timeline is the one of another song, whatever the title says: it is longer or shorter, or begins anew.
+fn restarted(was: &Track, is: &Track) -> bool {
+    (was.duration - is.duration).abs() > 0.5 || is.now() + 2.0 < was.now()
 }
 
 /// The answer of a player or of Windows. One that hangs must not keep this thread for ever.
@@ -303,6 +353,11 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), all: &[Sessio
         can_next: c.IsNextEnabled()?,
         can_prev: c.IsPreviousEnabled()?,
         can_seek: c.IsPlaybackPositionEnabled()? && end > 0.0,
+        repeat: c.IsRepeatEnabled().unwrap_or(false).then(|| match i.AutoRepeatMode().and_then(|m| m.Value()) {
+            Ok(Mode::Track) => Repeat::One,
+            Ok(Mode::List) => Repeat::All,
+            _ => Repeat::Off,
+        }),
         source: place(all, s, &name(s), name),
         sources: all.len(),
     })
@@ -329,6 +384,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         // Has a missing cover been asked for a second time?
         let mut again = false;
         let mut last: Option<Track> = None;
+        let mut doubt = Doubt::default();
         let (mut news, mut wish) = (News { sessions: true, ..Default::default() }, None);
         let mut transports = Vec::new();
         let mut players = Vec::new();
@@ -388,6 +444,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 if !same {
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
                     news.song = true;
+                    doubt = Doubt::begin(Instant::now());
                 }
             }
             if let Some(w) = &watch {
@@ -397,6 +454,14 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Some(Cmd::Next) => s.TrySkipNextAsync().map(|_| ()),
                     Some(Cmd::Prev) => s.TrySkipPreviousAsync().map(|_| ()),
                     Some(Cmd::Seek(t)) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
+                    Some(Cmd::Repeat(r)) => {
+                        let mode = match r {
+                            Repeat::Off => Mode::None,
+                            Repeat::All => Mode::List,
+                            Repeat::One => Mode::Track,
+                        };
+                        s.TryChangeAutoRepeatModeAsync(mode).map(|_| ())
+                    }
                     _ => Ok(()),
                 };
                 if !(news.song || again || song.0.is_empty()) && song.2.is_none() {
@@ -420,13 +485,26 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
             }
             let now = watch.as_ref().and_then(|w| read(&w.session, &song, &all).ok()).filter(|t| !t.title.is_empty());
             if now != last {
+                if doubt.due().is_none() && last.as_ref().zip(now.as_ref()).is_some_and(|(was, is)| restarted(was, is)) {
+                    doubt = Doubt::begin(Instant::now());
+                }
                 last = now.clone();
                 post(now);
             }
-            (news, wish) = match rx.recv() {
-                Ok(c) => gather(c, &rx),
-                Err(_) => break,
+            let first = match doubt.due() {
+                Some(t) => rx.recv_timeout(t.saturating_duration_since(Instant::now())),
+                None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
+            (news, wish) = match first {
+                Ok(c) => gather(c, &rx),
+                Err(RecvTimeoutError::Timeout) => Default::default(),
+                Err(RecvTimeoutError::Disconnected) => break,
+            };
+            if news.song || matches!(wish, Some(Cmd::Next | Cmd::Prev)) {
+                doubt = Doubt::begin(Instant::now());
+            } else {
+                news.song = doubt.look(Instant::now());
+            }
         }
     });
     tx
@@ -456,6 +534,47 @@ mod tests {
         assert_eq!(place(&all, &(7, "songs"), "songs", name), Some(2));
         assert_eq!(place(&all, &(7, "browser"), "browser", name), None);
         assert_eq!(place(&all, &(7, "radio"), "radio", name), None);
+    }
+    #[test]
+    fn a_title_is_looked_at_again_for_a_while() {
+        let (t, ms) = (Instant::now(), Duration::from_millis);
+        assert!(Doubt::default().due().is_none() && !Doubt::default().look(t));
+        let mut d = Doubt::begin(t);
+        assert_eq!(d.due(), Some(t + ms(150)));
+        assert!(!d.look(t + ms(100)), "other news came first");
+        assert!(d.look(t + ms(150)) && !d.look(t + ms(151)));
+        // A player that was slow to answer has cost two of them.
+        assert_eq!(d.due(), Some(t + ms(400)));
+        assert!(d.look(t + ms(1200)));
+        assert_eq!(d.due(), Some(t + ms(2500)));
+        assert!(d.look(t + ms(2500)) && d.look(t + ms(6000)));
+        assert!(d.due().is_none() && !d.look(t + ms(60_000)), "then it is right, or nobody knows better");
+    }
+    #[test]
+    fn a_timeline_tells_of_another_song() {
+        let track = |position, duration| Track {
+            app: String::new(),
+            title: "B".into(),
+            artist: String::new(),
+            cover: None,
+            playing: true,
+            position,
+            duration,
+            at: Instant::now(),
+            can_next: true,
+            can_prev: true,
+            can_seek: true,
+            repeat: None,
+            source: None,
+            sources: 1,
+        };
+        assert!(restarted(&track(2.0, 202.0), &track(0.0, 187.0)), "back to a shorter one");
+        assert!(restarted(&track(90.0, 202.0), &track(0.0, 202.0)), "as long, but from the start");
+        assert!(!restarted(&track(40.0, 202.0), &track(40.2, 202.0)) && !restarted(&track(40.0, 202.0), &track(90.0, 202.0)));
+    }
+    #[test]
+    fn repeat_goes_around() {
+        assert_eq!([Repeat::Off, Repeat::All, Repeat::One].map(Repeat::next), [Repeat::All, Repeat::One, Repeat::Off]);
     }
     #[test]
     fn news_come_together_and_wishes_at_once() {

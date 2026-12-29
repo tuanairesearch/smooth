@@ -952,3 +952,6 @@ Back to the bar = Torna nella barra
 At the top of the screen = In cima allo schermo
 It leaves the bar and opens downwards, like a dynamic island = Lascia la barra e si apre verso il basso, come un’isola dinamica
 Point at the music to open the player = Punta la musica per aprire il lettore
+Repeat is off = La ripetizione è disattivata
+Everything repeats = Si ripete tutto
+This song repeats = Si ripete questo brano

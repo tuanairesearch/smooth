@@ -956,3 +956,6 @@ Back to the bar = 放回工作列
 At the top of the screen = 位於螢幕頂端
 It leaves the bar and opens downwards, like a dynamic island = 離開工作列並向下展開，就像動態島
 Point at the music to open the player = 指向音樂時開啟播放器
+Repeat is off = 重複播放已關閉
+Everything repeats = 重複播放全部
+This song repeats = 重複播放此歌曲

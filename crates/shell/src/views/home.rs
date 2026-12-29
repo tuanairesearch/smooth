@@ -3,10 +3,12 @@ use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
+use smooth_core::color::Color;
 use smooth_core::date::{countdown, minutes, part, Part};
 use smooth_core::i18n::{capital, pair, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
+use smooth_platform::media::Repeat;
 
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
@@ -277,6 +279,20 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 
+/// Whether the list or the song begins again at its end. A press goes on to the next way.
+fn repeat_key(ui: &mut Ui, r: Rect, now: Repeat, tint: Color) {
+    let (glyph, label) = match now {
+        Repeat::Off => (g::REPEAT, tr("Repeat is off")),
+        Repeat::All => (g::REPEAT, tr("Everything repeats")),
+        Repeat::One => (g::REPEAT_ONE, tr("This song repeats")),
+    };
+    let b = rect(r.right() - 28.0, r.cy() - 14.0, 28.0, 28.0);
+    if now != Repeat::Off {
+        ui.p.fill(b, 14.0, tint.alpha(0.3));
+    }
+    ui.icon_button(b, glyph, label, Act::Media(smooth_platform::media::Cmd::Repeat(now.next()))).role = Role::Toggle(now != Repeat::Off);
+}
+
 /// The name of a program that plays. Some go by a file, others by a number.
 pub fn player_name(st: &State, source: &str) -> String {
     match player_target(st, source) {
@@ -372,7 +388,12 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     use smooth_platform::media::Cmd;
     transport_keys(ui, keys.cut_left(128.0), t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
-    keys.cut_left(18.0);
+    if let Some(r) = t.repeat {
+        repeat_key(ui, keys.cut_left(36.0), r, tint);
+        keys.cut_left(8.0);
+    } else {
+        keys.cut_left(18.0);
+    }
     loudness(ui, keys, &t.app);
 }
 
@@ -876,6 +897,7 @@ mod tests {
             can_next: false,
             can_prev: false,
             can_seek: false,
+            repeat: None,
             source: Some(0),
             sources: 1,
         });
