@@ -1,7 +1,7 @@
 //! The bar: the islands and the pill at rest.
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::painter::Shared;
+use smooth_compose::painter::{Shared, TextStyle};
 use smooth_compose::Align;
 use smooth_core::agents::{Maker, Phase};
 use smooth_core::bluetooth::{rings, DeviceKind};
@@ -10,6 +10,7 @@ use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, Disk
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
+use smooth_core::lyrics;
 use smooth_core::stash::{StashItem, StashKind};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
@@ -47,7 +48,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
         let down = st.cfg.bar.edge.upright() && (i != Island::Pill || !st.pill_lies(ctx.monitor));
         let h = match i {
             Island::Pill if down => PILL_H,
-            Island::Pill => pill_height(st, ctx.monitor),
+            Island::Pill => pill_height(st, ctx.monitor) + swell(st, sh, ctx),
             _ => H,
         };
         Flow { ui, sh, c: st.pal, x: 0.0, h, down }
@@ -1202,18 +1203,82 @@ const LYRIC: f32 = 300.0;
 pub fn singing(st: &State) -> bool {
     st.lyrics.as_ref().is_some_and(|l| !l.is_empty()) && st.music().is_some_and(|t| t.playing)
 }
-fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
-    let line = st.line().and_then(|i| Some(st.lyrics.as_ref()?.get(i)?.text.as_str())).filter(|l| !l.is_empty());
+/// The line that is being sung.
+fn sung_now(st: &State) -> Option<&str> {
+    st.line().and_then(|i| Some(st.lyrics.as_ref()?.get(i)?.text.as_str())).filter(|l| !l.is_empty())
+}
+/// How high a row of the words is.
+const ROW: f32 = 18.0;
+/// How a line goes into the pill.
+struct Fit {
+    text: String,
+    size: f32,
+    w: f32,
+    /// All of its rows, if it has several.
+    rows: Option<f32>,
+}
+/// At the top of the screen a long line gets more rows, and the pill grows with it: there it is in nobody's way. In the bar it
+/// is written smaller before it is cut short.
+fn fit(st: &State, sh: &Shared, ctx: Ctx, line: &str, sung: bool) -> Fit {
+    let w = LYRIC.min(ctx.w * 0.16);
+    let wide = |s: &str, size: f32| sh.measure(s, size, 600, None).0;
+    let grows = sung && st.cfg.pill_up();
+    let sizes: &[f32] = if grows { &[13.5, 12.5] } else { &[13.5, 12.5, 11.5] };
+    let one = sizes.iter().copied().find(|s| wide(line, *s) <= w);
+    if one.is_some() || !grows {
+        return Fit { text: line.into(), size: one.unwrap_or(11.5), w, rows: None };
+    }
+    let most = (w * 1.2).round();
+    let high = |text: &str, size: f32, w: f32| sh.measure(text, size, 600, Some(w)).1.ceil();
+    for (size, n) in [(13.5, 2), (13.5, 3), (12.5, 3)] {
+        if let Some(text) = lyrics::rows(line, most - 2.0, n, |s| wide(s, size)) {
+            let w = text.lines().map(|l| wide(l, size) + 2.0).fold(w + 20.0, f32::max).ceil();
+            return Fit { rows: Some(high(&text, size, w)), text, size, w };
+        }
+    }
+    // Languages without spaces are broken where the system does it.
+    let all = high(line, 13.5, most);
+    Fit { text: line.into(), size: 13.5, w: most, rows: Some(all.min(high("A\nA\nA", 13.5, most) + 6.0)) }
+}
+/// How much higher the pill is than usual, for a line with several rows.
+fn swell(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
+    let shown = st.pill(ctx.monitor) == Pill::Media && singing(st) && keys(st, ctx).is_none();
+    let line = sung_now(st).filter(|_| shown && st.cfg.pill_up());
+    line.and_then(|l| fit(st, sh, ctx, l, true).rows).map_or(0.0, |h| (h - ROW).max(0.0))
+}
+/// The keys of the music, while they are in the pill of that screen.
+fn keys(st: &State, ctx: Ctx) -> Option<Keys> {
+    st.keys.filter(|k| k.monitor == ctx.monitor && st.cfg.pill.keys)
+}
+fn sung(f: &mut Flow, st: &State, ctx: Ctx, t: &smooth_platform::media::Track) {
     let song = [t.title.as_str(), t.artist.as_str()];
-    let (line, below) = match line {
-        Some(l) => (l, song.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" – ")),
-        None => (song[0], song[1].to_string()),
+    let (line, below) = match sung_now(st) {
+        Some(l) => (fit(st, f.sh, ctx, l, true), song.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" – ")),
+        None => (fit(st, f.sh, ctx, song[0], false), song[1].to_string()),
     };
-    // A long line is written smaller before it is cut short.
-    let size = [13.5, 12.5, 11.5].into_iter().find(|s| ui.p.measure(line, *s, 600) <= r.w).unwrap_or(11.5);
-    let high = if below.is_empty() { r.center(r.w, 22.0) } else { rect(r.x, 5.0, r.w, 20.0) };
-    ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ui.c.text, Align::Center)));
-    ui.center(&below, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, ui.c.dim);
+    f.add(line.w, |ui, r| {
+        let style = TextStyle { wrap: line.rows.is_some(), ..Ui::style(line.size, 600, ui.c.text, Align::Center) };
+        let place = match line.rows {
+            Some(h) if below.is_empty() => r.center(r.w, h),
+            Some(h) => rect(r.x, 6.0, r.w, h),
+            None if below.is_empty() => r.center(r.w, 22.0),
+            None => rect(r.x, 5.0, r.w, 20.0),
+        };
+        ui.out.verse = Some((place, line.text, style));
+        ui.out.pieces.push(Piece { r: rect(r.x, r.h - 22.0, r.w, 15.0), shows: Bit::Words(below) });
+    });
+}
+/// Paint a part of the pill that has a place of its own.
+pub fn piece(ui: &mut Ui, shows: &Bit) {
+    let (st, r) = (ui.st, ui.p.area());
+    match shows {
+        Bit::Cover => match (&st.cover, &st.track) {
+            (Some(k), _) => ui.p.image(&k.1, r, 9.0, 1.0),
+            (None, Some(t)) => ui.picture(&IconRef::App(t.app.clone()), r),
+            _ => {}
+        },
+        Bit::Words(s) => ui.center(s, r, 11.0, 400, ui.c.dim),
+    }
 }
 /// How high what waits on the pill is there, and how much the button beside it takes.
 const SHELF_H: f32 = 30.0;
@@ -1331,25 +1396,20 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 f.add(0.0, |ui, _| {
                     // Along the straight part of the edge.
                     let a = ui.p.area();
-                    let line = rect(a.h / 2.0, a.h - 4.5, a.w - a.h, 2.0);
+                    let end = (a.h / 2.0).min(24.0);
+                    let line = rect(end, a.h - 4.5, a.w - 2.0 * end, 2.0);
                     ui.p.fill(line, 1.0, c.track);
                     ui.p.fill(ui.fixed(rect(line.x, line.y, (line.w * (t.now() / t.duration) as f32).max(2.0), line.h), line), 1.0, music_color(st));
                 });
             }
             f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
-                match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
-                    None => ui.picture(&IconRef::App(t.app.clone()), r),
-                }
-            });
+            f.add(30.0, |ui, r| ui.out.pieces.push(Piece { r: r.center(30.0, 30.0), shows: Bit::Cover }));
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
             let shown = w.clamp(60.0, 210.0);
-            let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor && st.cfg.pill.keys) else {
+            let Some(keys) = keys(st, ctx) else {
                 if singing(st) {
-                    f.add(LYRIC.min(ctx.w * 0.16), |ui, r| sung(ui, st, t, r));
+                    sung(f, st, ctx, t);
                 } else {
                     f.add(shown, |ui, r| song(ui, st, t, r));
                 }
@@ -1749,6 +1809,37 @@ pub fn code(ui: &mut Ui) {
 mod tests {
     fn plain() -> smooth_platform::util::SystemLook {
         smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
+    }
+    #[test]
+    fn a_long_line_of_a_song_gets_more_rows_at_the_top_of_the_screen() {
+        use super::*;
+        let easel = crate::ui::tests::Easel::new();
+        let mut st = crate::ui::tests::state();
+        st.track = Some(crate::state::tests::track("player", true));
+        let ctx = Ctx { apps: 0, monitor: 1, w: 2560.0, h: 1440.0 };
+        let pill = |st: &State| {
+            let mut size = (0.0, 0.0);
+            // Only a painter knows the fonts.
+            easel.draw(st, ctx, (10.0, 10.0), |ui| size = super::size(st, ui.p.shared(), ctx, Island::Pill));
+            let out = easel.draw(st, ctx, size, |ui| draw(ui, Island::Pill));
+            (size, out.verse.unwrap(), out.pieces)
+        };
+        let sing = |st: &mut State, text: &str| st.lyrics = Some([lyrics::Line { at: 0.0, text: text.into() }].into());
+        let long = "All the windows are glowing over the harbour and someone waves goodbye in the rain";
+        for (up, text, rows) in [(true, "Swaying", 1), (true, long, 2), (true, "All the windows are glowing over the harbour, someone waves", 2), (false, long, 1)] {
+            st.cfg.pill.on_top = up;
+            sing(&mut st, text);
+            let (size, (r, shown, _), pieces) = pill(&st);
+            let n = shown.lines().count();
+            assert!(if rows == 1 { n == 1 && size.1 == PILL_H } else { n >= 2 && size.1 >= PILL_H + 6.0 }, "{up} {text}: {n} {size:?}");
+            assert_eq!(shown.replace('\n', " "), text);
+            let below = pieces.iter().find(|p| matches!(p.shows, Bit::Words(_))).unwrap().r;
+            assert!(r.y >= 4.0 && r.bottom() <= below.y + 2.0 && below.bottom() <= size.1, "{r:?} {below:?}");
+        }
+        // Without spaces too, and never without end.
+        st.cfg.pill.on_top = true;
+        sing(&mut st, &"\u{6e2f}".repeat(200));
+        assert!((PILL_H + 6.0..130.0).contains(&pill(&st).0 .1));
     }
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {

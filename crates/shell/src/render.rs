@@ -725,6 +725,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                         p.unclip();
                     }
                     leaf(p, &st, ctx, &out);
+                    pieces(p, &st, ctx, &out);
                     if let Some((a, h)) = out.day {
                         p.clip(a);
                         p.inner(rect(a.x, a.y, a.w, h), |p| views::day(&mut Ui::new(p, &st, ctx)));
@@ -819,6 +820,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
             p.text(t, if st.rtl { r.mirror(p.size.0) } else { *r }, *s);
             p.mirror(false);
         }
+        pieces(p, st, ctx, &out);
         if let Some(r) = out.caret {
             p.fill(r, 0.8, st.pal.accent);
         }
@@ -857,6 +859,11 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
         }
     });
     out
+}
+fn pieces(p: &mut Painter, st: &State, ctx: Ctx, out: &Out) {
+    for x in &out.pieces {
+        p.inner(x.r, |p| views::piece(&mut Ui::new(p, st, ctx), &x.shows));
+    }
 }
 /// The days of the calendar, which have layers of their own on the screen.
 fn leaf(p: &mut Painter, st: &State, ctx: Ctx, out: &Out) {

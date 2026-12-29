@@ -4,13 +4,13 @@ use crate::state::{Act, Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use crate::views::home::Leaf;
-use smooth_compose::glass::{fade, go, scale, zoom};
+use smooth_compose::glass::{fade, go, put, scale, zoom};
 use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
 use smooth_compose::play;
 use smooth_compose::reading::reads_rtl;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
-use smooth_core::config::Edge;
+use smooth_core::config::{Edge, Island};
 use smooth_core::date::Date;
 use smooth_core::start::{Target, Tile, Zone};
 use smooth_core::{rect, Rect};
@@ -564,10 +564,20 @@ impl Leaves {
         // What is far away comes right after what is there.
         self.slot += near.unwrap_or(way * (was.weeks.max(at.weeks) as i64 + 1));
         self.place(cx)?;
+        let (start, end) = (self.slot, self.slot + at.weeks as i64);
+        // Who turns on and on leaves many weeks behind.
+        const NEAR: i64 = 16;
+        for w in self.weeks.extract_if(.., |w| w.slot < start.min(from) - NEAR || w.slot > end.max(from) + NEAR) {
+            self.strip.Children()?.Remove(&w.host)?;
+        }
         // Other days are those of the month now.
         let r = at.row(0);
         for w in &mut self.weeks {
-            if was.outside(w.first) != at.outside(w.first) {
+            let other = was.outside(w.first) != at.outside(w.first);
+            if !other && !(start..end).contains(&w.slot) {
+                continue;
+            }
+            if other {
                 let new = cx.gfx.layer()?;
                 w.host.Children()?.InsertAtTop(&new.visual)?;
                 fade(&new.visual, Some(0.0), 1.0, m.content_in(), Duration::ZERO)?;
@@ -577,7 +587,6 @@ impl Leaves {
             }
             paint_part(cx, &w.days, r.w, r.h, |ui| views::home::leaf_week(ui, &at, w.first))?;
         }
-        let (start, end) = (self.slot, self.slot + at.weeks as i64);
         match near {
             // Also what comes by on the way.
             Some(_) => self.fill(cx, start.min(from), end.max(from + was.weeks as i64), was.whole != at.whole)?,
@@ -728,7 +737,7 @@ pub struct Page {
     day: Option<Body>,
     leaves: Option<Leaves>,
     /// It only takes the place of the same page, so nothing is to come in.
-    still: bool,
+    again: bool,
     hover: Option<Frame>,
     ring: Option<Frame>,
     focus: Option<Frame>,
@@ -736,6 +745,11 @@ pub struct Page {
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
     verse: Option<(Rect, String, Verse)>,
+    /// Holds what glides when the page becomes larger or smaller: places on it count from the point that stays where it is,
+    /// so nothing on it jumps.
+    still: ContainerVisual,
+    rest: (f32, f32),
+    pieces: Vec<Layer>,
     sprites: HashMap<String, Live>,
     gone: Gone,
     turned: bool,
@@ -755,6 +769,8 @@ impl Page {
         let (root, above) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         let chrome = cx.gfx.layer()?;
         root.Children()?.InsertAtTop(&chrome.visual)?;
+        let still = c.CreateContainerVisual()?;
+        root.Children()?.InsertAtTop(&still)?;
         glass.content.Children()?.InsertAtTop(&root)?;
         glass.above.Children()?.InsertAtTop(&above)?;
         Ok(Page {
@@ -765,7 +781,7 @@ impl Page {
             body: None,
             day: None,
             leaves: None,
-            still: false,
+            again: false,
             hover: None,
             ring: None,
             focus: None,
@@ -773,6 +789,9 @@ impl Page {
             wave: None,
             marquee: None,
             verse: None,
+            still,
+            rest: (0.0, 0.0),
+            pieces: vec![],
             sprites: HashMap::new(),
             gone: vec![],
             turned: false,
@@ -847,8 +866,19 @@ impl Page {
     /// chrome, so the list cross-fades and starts at its top, however alike the two lists are.
     fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
         let k = cx.scale;
-        let p = px(at, k);
-        if (p.w, p.h) != (self.size.w, self.size.h) {
+        let (p, was) = (px(at, k), self.size);
+        let sized = (p.w, p.h) != (was.w, was.h);
+        // The same way as the glass around it.
+        let on = if p.w <= was.w && p.h <= was.h { cx.motion.retreat() } else { cx.motion.panel() }.filter(|_| was.w > 0.0);
+        let pill = *w == What::Island(Island::Pill);
+        let lit = pill && self.hover.as_ref().and_then(|f| f.at()).is_some_and(|r| (r.w, r.h) == (was.w, was.h));
+        let (ax, ay) = glass.anchor();
+        if self.rest != (p.w * ax, p.h * ay) {
+            self.rest = (p.w * ax, p.h * ay);
+            self.still.SetOffset(Vector3 { X: self.rest.0, Y: self.rest.1, Z: 0.0 })?;
+        }
+        let (wider, higher) = if was.w > 0.0 { (p.w - was.w, p.h - was.h) } else { (0.0, 0.0) };
+        if sized {
             self.size = p;
             glass.pin(&self.root, p.w, p.h)?;
             glass.pin(&self.above, p.w, p.h)?;
@@ -864,7 +894,8 @@ impl Page {
             self.root.Children()?.InsertAbove(&new.visual, &self.chrome.visual)?;
             let old = std::mem::replace(&mut self.chrome, new);
             fade(&self.chrome.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
-            self.part_out(cx, old.visual.cast()?, true)?;
+            glide(&old.visual, wider * ax, higher * ay, None)?;
+            self.part_out(cx, self.root.clone(), old.visual.cast()?, true)?;
         }
         let mut out = Out::default();
         self.chrome.paint(at.w, at.h, k, |p| {
@@ -873,7 +904,14 @@ impl Page {
             out = ui.done();
         })?;
         self.out = out;
-        self.parts(cx, soft)?;
+        if sized && pill && !self.out.pieces.is_empty() {
+            // What has no place of its own is at the end or at the lower edge, and stays there.
+            let from = (if cx.st.rtl { wider * ax } else { -wider * (1.0 - ax) }, -higher * (1.0 - ay));
+            for (side, from) in [(h!("Offset.X"), from.0), (h!("Offset.Y"), from.1)] {
+                go(&self.chrome.visual, side, on.map(|_| from), 0.0, on, Duration::ZERO)?;
+            }
+        }
+        self.parts(cx, soft, on)?;
         self.sprites(cx)?;
         let (body, day) = (self.body.take(), self.day.take());
         self.body = self.lay(cx, w, body, self.out.body, None, swap)?;
@@ -883,16 +921,19 @@ impl Page {
             match &self.leaves {
                 Some(_) => b.rise(cx, cx.motion.content_out())?,
                 // It comes last, below the days.
-                None if !self.still => b.rise(cx, cx.motion.turning(self.out.leaf.map_or(0, |l| l.weeks)))?,
+                None if !self.again => b.rise(cx, cx.motion.turning(self.out.leaf.map_or(0, |l| l.weeks)))?,
                 None => {}
             }
         }
         self.leaf(cx)?;
-        self.still = false;
+        self.again = false;
         if swap {
             // Places have new numbers: no frame may stay on the place it had.
             self.hover(cx, None)?;
             self.focus(cx, w, None)?;
+        } else if sized && lit {
+            // The pointer has not moved, and the whole of the pill is still under it.
+            self.hover(cx, Some(Place::Chrome(0)))?;
         }
         Ok(())
     }
@@ -915,7 +956,7 @@ impl Page {
             None => self.chrome.visual.cast()?,
         };
         let new = Leaves::new(cx, &self.root, &below, at)?;
-        if !self.still {
+        if !self.again {
             new.come(cx)?;
         }
         self.leaves = Some(new);
@@ -923,20 +964,22 @@ impl Page {
     }
 
     /// Take a part away. `soft`: while another one comes in its place.
-    fn part_out(&mut self, cx: &Cx, v: Visual, soft: bool) -> Result<()> {
+    fn part_out(&mut self, cx: &Cx, host: ContainerVisual, v: Visual, soft: bool) -> Result<()> {
         if !soft {
-            self.drop_part(&v);
-            return Ok(());
+            return host.Children()?.Remove(&v);
         }
         let time = cx.motion.content_in();
         fade(&v, None, 0.0, time, time.mul_f32(0.5))?;
-        self.gone.push((self.root.clone(), v, Instant::now() + time.mul_f32(1.5)));
+        self.gone.push((host, v, Instant::now() + time.mul_f32(1.5)));
         Ok(())
     }
 
-    fn parts(&mut self, cx: &Cx, soft: bool) -> Result<()> {
+    /// `on`: how those move that have a place of their own.
+    fn parts(&mut self, cx: &Cx, soft: bool, on: Option<Spring>) -> Result<()> {
         let (k, pal, kids) = (cx.scale, &cx.st.pal, self.root.Children()?);
         let area = (self.size.w, self.size.h);
+        let (still, rest) = (self.still.clone(), self.rest);
+        let own = |r: Rect| px(r, k).offset(-rest.0, -rest.1);
         match self.out.ring {
             Some((r, q)) => {
                 if self.ring.is_none() {
@@ -955,9 +998,13 @@ impl Page {
         }
         match self.out.wave {
             Some((r, c)) => {
-                let r = px(r, k);
+                let r = own(r);
                 match &mut self.wave {
-                    Some((at, col, w)) if *at == r => {
+                    Some((at, col, w)) if (at.w, at.h) == (r.w, r.h) => {
+                        if *at != r {
+                            *at = r;
+                            glide(&w.visual, r.x, r.y, on)?;
+                        }
                         if *col != c {
                             *col = c;
                             w.color(cx.gfx, c)?;
@@ -965,20 +1012,20 @@ impl Page {
                     }
                     _ => {
                         if let Some(w) = self.wave.take() {
-                            self.part_out(cx, w.2.visual.cast()?, soft)?;
+                            self.part_out(cx, still.clone(), w.2.visual.cast()?, soft)?;
                         }
                         let w = Wave::new(cx.gfx, r, c)?;
                         if soft {
                             fade(&w.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                         }
-                        kids.InsertAtTop(&w.visual)?;
+                        still.Children()?.InsertAtTop(&w.visual)?;
                         self.wave = Some((r, c, w));
                     }
                 }
             }
             None => {
                 if let Some(w) = self.wave.take() {
-                    self.part_out(cx, w.2.visual.cast()?, soft)?;
+                    self.part_out(cx, still.clone(), w.2.visual.cast()?, soft)?;
                 }
             }
         }
@@ -987,7 +1034,7 @@ impl Page {
                 let r = px(r, k);
                 if self.marquee.as_ref().is_none_or(|m| m.0 != r || m.1 != t) {
                     if let Some(m) = self.marquee.take() {
-                        self.part_out(cx, m.2.visual.cast()?, soft)?;
+                        self.part_out(cx, self.root.clone(), m.2.visual.cast()?, soft)?;
                     }
                     let m = Marquee::new(cx.gfx, r, k, &t, s, cx.st.rtl && reads_rtl(&t))?;
                     if soft {
@@ -999,26 +1046,35 @@ impl Page {
             }
             None => {
                 if let Some(m) = self.marquee.take() {
-                    self.part_out(cx, m.2.visual.cast()?, soft)?;
+                    self.part_out(cx, self.root.clone(), m.2.visual.cast()?, soft)?;
                 }
             }
         }
         match self.out.verse.clone() {
             Some((r, t, s)) => {
-                let r = px(r, k);
+                let r = own(r);
+                // Another theme writes the same words anew.
+                let now = format!("{t}\n{:?}", s.color);
                 if self.verse.as_ref().is_none_or(|v| v.0 != r) {
-                    if let Some(v) = self.verse.take() {
-                        self.part_out(cx, v.2.visual.cast()?, soft)?;
+                    let old = self.verse.take();
+                    // The next line has more rows or fewer: the one before gives way as it always does.
+                    let follows = !soft && old.as_ref().is_some_and(|v| v.1 != now);
+                    if let Some(v) = old {
+                        if follows {
+                            let (on, time) = cx.motion.verse();
+                            v.2.leave(on, time)?;
+                            self.gone.push((still.clone(), v.2.visual.cast()?, Instant::now() + time));
+                        } else {
+                            self.part_out(cx, still.clone(), v.2.visual.cast()?, soft)?;
+                        }
                     }
-                    let v = Verse::new(cx.gfx, r)?;
+                    let v = Verse::new(cx.gfx, r, follows)?;
                     if soft {
                         fade(&v.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                     }
-                    kids.InsertAtTop(&v.visual)?;
+                    still.Children()?.InsertAtTop(&v.visual)?;
                     self.verse = Some((r, String::new(), v));
                 }
-                // Another theme writes the same words anew.
-                let now = format!("{t}\n{:?}", s.color);
                 if let Some(v) = self.verse.as_mut().filter(|v| v.1 != now) {
                     let (on, time) = cx.motion.verse();
                     v.2.show(cx.gfx, k, &t, s, cx.st.rtl, on, time)?;
@@ -1027,9 +1083,39 @@ impl Page {
             }
             None => {
                 if let Some(v) = self.verse.take() {
-                    self.part_out(cx, v.2.visual.cast()?, soft)?;
+                    self.part_out(cx, still.clone(), v.2.visual.cast()?, soft)?;
                 }
             }
+        }
+        for (i, x) in self.out.pieces.iter().enumerate() {
+            let r = own(x.r);
+            match self.pieces.get(i) {
+                Some(l) => {
+                    // The middle of a text stays where it is, however wide its place is.
+                    let slides = on.filter(|_| l.visual.Size().is_ok_and(|s| s.X == r.w));
+                    let v = &l.visual;
+                    if slides.is_none() {
+                        put(v, h!("Offset.X"), r.x)?;
+                    } else {
+                        go(v, h!("Offset.X"), None, r.x, slides, Duration::ZERO)?;
+                    }
+                    go(v, h!("Offset.Y"), None, r.y, on, Duration::ZERO)?;
+                }
+                None => {
+                    let l = cx.gfx.layer()?;
+                    glide(&l.visual, r.x, r.y, None)?;
+                    if soft {
+                        fade(&l.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                    }
+                    still.Children()?.InsertAtTop(&l.visual)?;
+                    self.pieces.push(l);
+                }
+            }
+            paint_part(cx, &self.pieces[i], x.r.w, x.r.h, |ui| views::piece(ui, &x.shows))?;
+        }
+        while self.pieces.len() > self.out.pieces.len() {
+            let Some(l) = self.pieces.pop() else { break };
+            self.part_out(cx, still.clone(), l.visual.cast()?, soft)?;
         }
         match self.out.caret {
             Some(r) => {
@@ -1592,7 +1678,7 @@ impl Surface {
             p.remove(&self.glass);
         }
         let mut next = Page::new(cx, &self.glass)?;
-        next.still = true;
+        next.again = true;
         next.paint(cx, &self.glass, &self.what, self.rect, false).inspect_err(|_| next.remove(&self.glass))?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
             b.resume(cx, &self.what, old.scroll).inspect_err(|_| next.remove(&self.glass))?;

@@ -252,15 +252,27 @@ pub struct Verse {
     line: Option<Layer>,
     /// The one on its way out, kept until the next takes its turn.
     gone: Option<Layer>,
+    /// It takes the place of a verse of another size, so its first line comes up too.
+    follows: bool,
 }
 impl Verse {
-    pub fn new(gfx: &Gfx, r: Rect) -> Result<Verse> {
+    pub fn new(gfx: &Gfx, r: Rect, follows: bool) -> Result<Verse> {
         let c = &gfx.compositor;
         let visual = c.CreateContainerVisual()?;
         visual.SetSize(v2(r.w, r.h))?;
         visual.SetOffset(v3(r.x, r.y))?;
         visual.SetClip(&c.CreateInsetClip()?)?;
-        Ok(Verse { visual, line: None, gone: None })
+        Ok(Verse { visual, line: None, gone: None, follows })
+    }
+    /// How far a line moves out of the way.
+    fn far(&self) -> Result<f32> {
+        Ok((self.visual.Size()?.Y * 0.7).round())
+    }
+    /// The line goes, and the next one comes in another place.
+    pub fn leave(&self, on: Option<Spring>, time: Duration) -> Result<()> {
+        let Some(line) = &self.line else { return Ok(()) };
+        go(&line.visual, h!("Offset.Y"), None, -self.far()?, on, Duration::ZERO)?;
+        fade(&line.visual, None, 0.0, time, Duration::ZERO)
     }
     /// `on` and `time` are the way it moves and fades; without a spring the text is simply replaced. `rtl`: as `Painter::mirror`.
     #[allow(clippy::too_many_arguments)]
@@ -275,8 +287,8 @@ impl Verse {
         if let Some(old) = self.gone.take() {
             kids.Remove(&old.visual)?;
         }
-        let far = (size.Y * 0.7).round();
-        let moves = on.filter(|_| self.line.is_some());
+        let far = self.far()?;
+        let moves = on.filter(|_| std::mem::take(&mut self.follows) || self.line.is_some());
         if let Some(old) = self.line.take() {
             if moves.is_some() {
                 go(&old.visual, h!("Offset.Y"), None, -far, moves, Duration::ZERO)?;

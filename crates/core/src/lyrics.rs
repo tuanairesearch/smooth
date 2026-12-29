@@ -127,6 +127,48 @@ pub fn pick(songs: &[Song], duration: f64) -> Option<&Song> {
     let off = |s: &Song| (s.duration - duration).abs();
     songs.iter().filter(|s| duration > 0.0 && off(s) <= 3.0).min_by(|a, b| off(a).total_cmp(&off(b)))
 }
+/// Break a line into as few rows as it needs, all of them about as long. `None` if it needs more than `most`, or has no
+/// spaces to break it at. `wide` tells how wide a text is.
+pub fn rows(line: &str, room: f32, most: usize, wide: impl Fn(&str) -> f32) -> Option<String> {
+    let words: Vec<_> = line.split_whitespace().map(|w| (w, wide(w))).collect();
+    let widest = words.iter().map(|w| w.1).fold(0.0, f32::max);
+    if words.is_empty() || widest > room {
+        return None;
+    }
+    let space = wide(" ");
+    let fill = |room: f32| {
+        let (mut out, mut x) = (vec![String::new()], 0.0);
+        for (word, w) in &words {
+            let row = out.last_mut().unwrap();
+            if row.is_empty() {
+                x = *w;
+            } else if x + space + w <= room {
+                row.push(' ');
+                x += space + w;
+            } else {
+                out.push(word.to_string());
+                x = *w;
+                continue;
+            }
+            row.push_str(word);
+        }
+        out
+    };
+    let mut best = fill(room);
+    if best.len() > most {
+        return None;
+    }
+    // Narrower, as long as that takes no further row.
+    let mut room = room - 4.0;
+    while room >= widest {
+        let next = fill(room);
+        if next.len() > best.len() {
+            break;
+        }
+        (best, room) = (next, room - 4.0);
+    }
+    Some(best.join("\n"))
+}
 /// The line at `t`, unless the first one is still to come.
 pub fn line_at(lines: &[Line], t: f64) -> Option<usize> {
     lines.partition_point(|l| l.at <= t).checked_sub(1)
@@ -142,6 +184,20 @@ mod tests {
         assert_eq!(l, want.map(|(at, text)| Line { at, text: text.into() }));
         assert_eq!(parse("[offset:500]\n[00:02.00]a\n[00:00.10]b").iter().map(|l| l.at).collect::<Vec<_>>(), [0.0, 1.5]);
         assert_eq!([0.0, 12.5, 29.0, 500.0].map(|t| line_at(&l, t)), [None, Some(0), Some(1), Some(3)]);
+    }
+    #[test]
+    fn a_long_line_goes_into_rows_of_the_same_length() {
+        let wide = |s: &str| s.chars().count() as f32 * 7.0;
+        let rows = |s: &str, most| rows(s, 210.0, most, wide);
+        assert_eq!(rows("Lamps along the harbour", 2).as_deref(), Some("Lamps along the harbour"));
+        // Not one word alone in the second row.
+        assert_eq!(rows("Lamps along the harbour swaying", 2).as_deref(), Some("Lamps along the\nharbour swaying"));
+        let long = "All the windows are glowing over the harbour and someone waves goodbye in the rain";
+        assert_eq!(rows(long, 2), None);
+        let three = rows(long, 3).unwrap();
+        assert_eq!((three.lines().count(), three.replace('\n', " ").as_str()), (3, long));
+        assert!(three.lines().all(|l| wide(l) <= 210.0));
+        assert_eq!((rows("", 2), rows("\u{6e2f}".repeat(40).as_str(), 2)), (None, None), "nothing to break it at");
     }
     #[test]
     fn leaves_out_when_each_word_is_sung() {

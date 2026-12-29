@@ -228,6 +228,20 @@ impl PartialEq for Drawn {
     }
 }
 
+/// A part of the pill that has a place of its own. `views::piece` paints it.
+#[derive(Clone)]
+pub struct Piece {
+    pub r: Rect,
+    pub shows: Bit,
+}
+#[derive(Clone)]
+pub enum Bit {
+    /// The cover of the album, or the app that plays.
+    Cover,
+    /// What stands small below a line.
+    Words(String),
+}
+
 /// Everything a view declares besides what it paints.
 #[derive(Default, Clone)]
 pub struct Out {
@@ -252,6 +266,8 @@ pub struct Out {
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// A line that changes now and then, as the words of a song do: each gives way to the next.
     pub verse: Option<(Rect, String, TextStyle)>,
+    /// What glides to its place in the pill when that becomes larger or smaller.
+    pub pieces: Vec<Piece>,
     /// What belongs in the middle of the scrolled part.
     pub centre: Option<Rect>,
     /// Text fields: where the text starts, how wide it is, its size.
@@ -272,6 +288,7 @@ impl Out {
             [&mut l.area, &mut l.title].into_iter().chain(&mut l.chosen).for_each(flip);
         }
         self.marquee.iter_mut().chain(&mut self.verse).for_each(|t| flip(&mut t.0));
+        self.pieces.iter_mut().for_each(|p| flip(&mut p.r));
     }
 }
 
