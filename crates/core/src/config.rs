@@ -485,6 +485,10 @@ pub struct Bar {
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
+    /// How long a bar that hides stays after the pointer has gone, in milliseconds.
+    pub hide_after: u32,
+    /// How far the pointer goes from an open panel before it closes. 0: it stays open.
+    pub leave_distance: u32,
     /// The edge lights up under the pointer that calls the bar.
     pub edge_glow: bool,
     /// A thin line stays at the edge while the bar is hidden.
@@ -884,6 +888,10 @@ impl Status {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PillCfg {
+    /// It stands at the top of the screen by itself, across from a bar at the bottom, and opens downwards.
+    pub on_top: bool,
+    /// Up there the player opens for a pointer that rests on the music.
+    pub by_pointing: bool,
     pub at_rest: AtRest,
     /// For `AtRest::Words`. Empty: the greeting.
     pub words: String,
@@ -958,6 +966,8 @@ pub struct Home {
     pub remind_minutes: i64,
     /// Ring when a timer ends, instead of a short sound.
     pub ring: bool,
+    /// The pill stays when the bar leaves.
+    pub pinned: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1140,6 +1150,8 @@ impl Default for Bar {
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
             hide: Hide::Never,
+            hide_after: 0,
+            leave_distance: 90,
             edge_glow: true,
             line: false,
             on_alert: false,
@@ -1201,22 +1213,25 @@ impl Default for QuickCfg {
 }
 impl Default for Status {
     fn default() -> Self {
-        Self {
-            seconds: false,
-            date: DateShows::Day,
-            two_lines: false,
-            calendar: false,
-            hidden: vec![],
-            battery_percent: Percentage::Always,
-            devices: false,
-            keyboard: Shows::Auto,
-            keyboard_pill: true,
-        }
+        Self { seconds: false, date: DateShows::Day, two_lines: false, calendar: true, hidden: vec![], battery_percent: Percentage::Always, devices: false, keyboard: Shows::Auto, keyboard_pill: true }
     }
 }
 impl Default for PillCfg {
     fn default() -> Self {
-        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false }
+        Self {
+            on_top: false,
+            by_pointing: true,
+            at_rest: AtRest::Greeting,
+            words: String::new(),
+            brightness: true,
+            changes: true,
+            music: true,
+            quiet: vec![],
+            keys: true,
+            progress: true,
+            player: false,
+            lyrics: false,
+        }
     }
 }
 impl Default for Home {
@@ -1234,6 +1249,7 @@ impl Default for Home {
             timers: [5, 15],
             remind_minutes: 0,
             ring: false,
+            pinned: false,
         }
     }
 }
@@ -1426,6 +1442,8 @@ impl Config {
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        self.bar.hide_after = self.bar.hide_after.min(30_000);
+        self.bar.leave_distance = self.bar.leave_distance.min(2000);
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
         self.home.break_minutes = self.home.break_minutes.clamp(0, 60);
@@ -1444,6 +1462,18 @@ impl Config {
         let t: toml::Table = text.trim_start_matches('\u{feff}').parse().ok()?;
         let ours = toml::Table::try_from(Config::default()).ok()?;
         t.iter().any(|(k, v)| v.is_table() && ours.contains_key(k)).then(|| Config::parse(text.trim_start_matches('\u{feff}')))
+    }
+    /// Whether the pill stands at the top of the screen by itself. Only across from a bar that lies at the bottom.
+    pub fn pill_up(&self) -> bool {
+        self.pill.on_top && self.bar.edge == Edge::Bottom
+    }
+    /// The edge an island is at.
+    pub fn edge_of(&self, i: Island) -> Edge {
+        if i == Island::Pill && self.pill_up() {
+            Edge::Top
+        } else {
+            self.bar.edge
+        }
     }
     /// The same with one thing changed, written like `status.date="full"`.
     pub fn with(&self, change: &str) -> Option<Config> {

@@ -416,6 +416,11 @@ impl App {
         }
         let was = std::mem::replace(&mut self.hover, hit);
         self.media_keys();
+        if !matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) || !self.unfolds(self.screens[n].m.id) {
+            self.cancel(Tick::Point);
+        } else if !self.waiting(Tick::Point) {
+            self.after(Tick::Point, 300);
+        }
         // Another surface than before: that one loses its highlight.
         if let Some((w, slot, _)) = was.filter(|w| hit.is_none_or(|h| (h.0, h.1) != (w.0, w.1))) {
             if let Some(k) = self.index(w) {
@@ -623,7 +628,7 @@ impl App {
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
             // One inside it leaves it open, or nobody could reach its buttons.
-            if self.soft && slot != Slot::Pop {
+            if self.soft && slot != Slot::Pop && !matches!(slot, Slot::Bar(i) if own == Some(i)) {
                 self.close(false);
             }
             self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
@@ -1052,7 +1057,9 @@ impl App {
     }
     /// Can this island be dragged now? The settings may stay open meanwhile: they are what says that it can.
     fn can_drag(&self, n: usize, i: Island) -> bool {
-        !self.st.cfg.bar.locked && self.screens[n].side == Side::Here && self.is_island(n, Slot::Bar(i)) && (self.soft || self.panel().is_none_or(in_the_middle))
+        // One at the top of the screen has no place among the others.
+        let on_bar = self.st.cfg.edge_of(i) == self.screens[n].edge;
+        !self.st.cfg.bar.locked && on_bar && self.screens[n].side == Side::Here && self.is_island(n, Slot::Bar(i)) && (self.soft || self.panel().is_none_or(in_the_middle))
     }
     /// Take an island that was pressed at `px`; it stays under the pointer the way it was taken.
     fn take_island(&mut self, n: usize, i: Island, px: f32, x: f32) {
@@ -1078,7 +1085,7 @@ impl App {
         };
         let Some(held) = s.island(i).map(|r| item(i, r)) else { return };
         // What has found no room on this screen keeps its place next to the others.
-        let rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| bar.zone(b.0) == Some(z)).map(|b| item(b.0, b.1.rect)).collect::<Vec<_>>());
+        let rows = Bar::ZONES.map(|z| s.bar.iter().filter(|b| bar.zone(b.0) == Some(z) && self.st.cfg.edge_of(b.0) == s.edge).map(|b| item(b.0, b.1.rect)).collect::<Vec<_>>());
         let Some(now) = rows.iter().enumerate().find_map(|(z, r)| Some((z, r.iter().position(|k| k.kind == i)?))) else { return };
         let others = rows.map(|r| r.into_iter().filter(|k| k.kind != i).collect::<Vec<_>>());
         let whole = s.edge.turn((s.ctx.w, s.ctx.h)).0;
@@ -2033,6 +2040,7 @@ impl App {
     /// Put a panel that opened by itself under the user's control.
     fn keep_open(&mut self, h: isize) {
         self.soft = false;
+        self.watch_pointer();
         self.cancel(Tick::Unhover);
         if !self.run.hands_off {
             let front = wins::foreground();

@@ -23,6 +23,10 @@ fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
     [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
+/// Not when the clock has a calendar of its own.
+fn has_calendar(st: &State) -> bool {
+    st.cfg.home.calendar && !st.cfg.status.calendar
+}
 fn has_lyrics(st: &State) -> bool {
     st.cfg.pill.lyrics && st.music().is_some()
 }
@@ -65,7 +69,7 @@ impl Parts {
             // A single list needs no switch above it.
             y += if tabs(st).len() > 1 { 36.0 + 10.0 } else { 0.0 } + list + 10.0;
         }
-        if st.cfg.home.calendar {
+        if has_calendar(st) {
             y += 34.0 + 22.0 + weeks as f32 * 40.0 + 8.0 + self.events as f32 * EVENT + 8.0 + 40.0 + PAD - 4.0;
         }
         y
@@ -76,7 +80,7 @@ impl Parts {
 fn parts(st: &State, ctx: Ctx) -> Parts {
     let (h, room) = (&st.cfg.home, crate::layout::room(st, ctx));
     let mut p = Parts { media: h.media && st.track.is_some(), timer: h.timer, list: tab(st).map(|_| SHORT), events: 1 };
-    if h.calendar && st.month {
+    if has_calendar(st) && st.month {
         // As for the longest month, so that nothing comes and goes from one to the next.
         let leaving: [fn(&mut Parts); 3] = [|p| p.list = None, |p| p.timer = false, |p| p.media = false];
         for leave in leaving {
@@ -115,6 +119,13 @@ pub fn draw_player(ui: &mut Ui) {
     let mut a = ui.p.area().inset(PAD, PAD);
     media(ui, a.cut_top(116.0));
     a.cut_top(10.0);
+    if ui.st.cfg.pill_up() {
+        // Down from there comes the rest.
+        let all = ui.p.area();
+        let r = rect(all.cx() - 40.0, all.bottom() - PAD, 80.0, PAD - 1.0);
+        ui.p.icon(g::DOWN, r, 10.0, ui.c.faint);
+        ui.spot(r, tr("Home"), 8.0, Act::Open(What::Home));
+    }
     if tab(ui.st) == Some(Tab::Lyrics) {
         match rows(ui.st, Tab::Lyrics) {
             0 => no_words(ui, a),
@@ -137,6 +148,21 @@ pub fn draw(ui: &mut Ui) {
     a.cut_top(12.0);
     let set = head.cut_right(36.0);
     ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
+    if st.cfg.pill_up() {
+        ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::DOWN, tr("Back to the bar"), Act::LiftPill);
+    } else {
+        let keep = head.cut_right(30.0).center(28.0, 28.0);
+        if st.cfg.home.pinned {
+            ui.chosen(keep, 14.0, 0.18);
+            ui.p.icon(g::PIN, keep, 14.0, c.accent);
+            ui.spot(keep, tr("Unpin"), 14.0, Act::PinHome).tip = Some(tr("Unpin").into());
+        } else {
+            ui.icon_button(keep, g::PIN, tr("Keep on the screen"), Act::PinHome);
+        }
+        if st.cfg.bar.edge == smooth_core::config::Edge::Bottom {
+            ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::UP, tr("To the top of the screen"), Act::LiftPill);
+        }
+    }
     if let Some(r) = st.update.newer() {
         let b = head.cut_right(36.0).center(30.0, 30.0);
         ui.chosen(b, 15.0, 0.18);
@@ -208,7 +234,7 @@ pub fn draw(ui: &mut Ui) {
             ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
         }
     }
-    if st.cfg.home.calendar {
+    if has_calendar(st) {
         calendar(ui, a, parts.events, None);
     }
 }
@@ -216,8 +242,10 @@ pub fn draw(ui: &mut Ui) {
 /// How many weeks the calendar of the clock shows: always as many as the longest month has, so that it stays as it is while
 /// one turns its leaves.
 const WEEKS: usize = 6;
+/// The time above it, in large.
+const CLOCK: f32 = 72.0;
 fn month_events(st: &State, ctx: Ctx) -> (usize, f32) {
-    let rest = PAD + 34.0 + 22.0 + WEEKS as f32 * 40.0 + 8.0 + 8.0 + 40.0 + PAD - 4.0;
+    let rest = PAD + CLOCK + 12.0 + 34.0 + 22.0 + WEEKS as f32 * 40.0 + 8.0 + 8.0 + 40.0 + PAD - 4.0;
     let most = ((crate::layout::room(st, ctx) - rest) / EVENT).max(1.0) as usize;
     let n = st.agenda(st.day).len().clamp(1, EVENTS).min(most);
     (n, rest + n as f32 * EVENT)
@@ -227,7 +255,12 @@ pub fn month_size(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 /// The month on its own, for the clock.
 pub fn month(ui: &mut Ui) {
-    let a = ui.p.area().inset(PAD, PAD);
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let head = a.cut_top(CLOCK);
+    a.cut_top(12.0);
+    ui.text(&st.clock(minutes(st.now)), rect(head.x, head.y, head.w, 48.0), 40.0, 600, c.text);
+    ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 50.0, head.w, 20.0), 13.5, 400, c.dim);
     calendar(ui, a, month_events(ui.st, ui.ctx).0, Some(WEEKS));
 }
 
@@ -724,10 +757,16 @@ mod tests {
             .collect()
     }
 
+    /// The one in Home, which is not there when the clock has its own.
+    fn with_calendar() -> State {
+        let mut st = state();
+        st.cfg.status.calendar = false;
+        st
+    }
     #[test]
     fn many_notifications_do_not_push_the_button_to_clear_them_out_of_sight() {
         let easel = Easel::new();
-        let mut st = state();
+        let mut st = with_calendar();
         st.tab = Tab::Notes;
         let clear = |out: &Out| out.spots.iter().find(|s| matches!(s.act, Act::NotesClear)).map(|s| s.r);
         let ctx = screen(1080.0);
@@ -741,7 +780,7 @@ mod tests {
     #[test]
     fn older_ones_of_a_sender_wait_behind_the_newest() {
         let easel = Easel::new();
-        let (ctx, mut st) = (screen(1080.0), state());
+        let (ctx, mut st) = (screen(1080.0), with_calendar());
         st.tab = Tab::Notes;
         st.notes = notes(5);
         assert_eq!(st.note_rows().len(), 5, "one sender needs no group");
@@ -756,7 +795,7 @@ mod tests {
     #[test]
     fn a_typed_time_has_one_button_to_start_it() {
         let easel = Easel::new();
-        let (ctx, mut st) = (screen(1080.0), state());
+        let (ctx, mut st) = (screen(1080.0), with_calendar());
         st.drafts.insert(Field::Timer, smooth_core::edit::TextBox::new("1h 30"));
         let out = easel.draw(&st, ctx, size(&st, ctx), draw);
         let buttons: Vec<_> = out.spots.iter().filter(|s| s.label == tr("Set a timer") && s.role != Role::Field).map(|s| &s.act).collect();
@@ -764,7 +803,7 @@ mod tests {
     }
     #[test]
     fn the_list_grows_with_what_waits_in_it() {
-        let mut st = state();
+        let mut st = with_calendar();
         let list = |st: &State, h: f32| parts(st, screen(h)).list.unwrap();
         let few = size(&st, screen(1080.0)).1;
         assert_eq!(list(&st, 1080.0), LIST);
@@ -780,7 +819,7 @@ mod tests {
     #[test]
     fn every_event_of_a_full_day_can_be_reached() {
         let easel = Easel::new();
-        let mut st = state();
+        let mut st = with_calendar();
         st.own = (8..15).map(|h| smooth_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(h * 60) }).collect();
         let ctx = screen(1080.0);
         let (list, total) = easel.draw(&st, ctx, size(&st, ctx), draw).day.unwrap();
@@ -789,9 +828,20 @@ mod tests {
         assert_eq!(rows.iter().filter(|s| matches!(s.act, Act::EventDelete(_))).count(), 7);
     }
     #[test]
+    fn one_calendar_is_enough() {
+        let mut st = with_calendar();
+        let both = size(&st, screen(1080.0)).1;
+        st.cfg.status.calendar = true;
+        assert!(size(&st, screen(1080.0)).1 < both - 100.0);
+        st.cfg.home.calendar = false;
+        let without = size(&st, screen(1080.0)).1;
+        st.cfg.home.calendar = true;
+        assert_eq!(size(&st, screen(1080.0)).1, without);
+    }
+    #[test]
     fn the_month_of_the_clock_keeps_its_height() {
         let easel = Easel::new();
-        let mut st = state();
+        let mut st = with_calendar();
         for h in [1080.0, 617.0, 540.0] {
             let ctx = screen(h);
             // Four, five and six weeks.
@@ -810,7 +860,7 @@ mod tests {
     #[test]
     fn a_new_event_can_be_typed_on_a_low_screen() {
         let easel = Easel::new();
-        let mut st = state();
+        let mut st = with_calendar();
         // Six weeks, and more on that day than is ever shown.
         st.day = smooth_core::date::Date::new(2026, 8, 14);
         st.own = (8..14).map(|h| smooth_core::store::OwnEvent { title: "Lunch".into(), start: st.day.at(h * 60) }).collect();

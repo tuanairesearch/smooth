@@ -401,6 +401,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.devices",
             "status.keyboard",
             "status.keyboard_pill",
+            "pill.on_top",
+            "pill.by_pointing",
             "pill.at_rest",
             "pill.brightness",
             "pill.changes",
@@ -445,6 +447,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.timers",
             "home.remind_minutes",
             "home.ring",
+            "home.pinned",
         ],
         Page::Quick => &["quick.tiles", "quick.percent", "quick.all_screens", "quick.chime", "quick.drives"],
         Page::Search => &[
@@ -878,6 +881,12 @@ fn pill(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     l.section(tr("Pill"));
+    if cfg.bar.edge == Edge::Bottom {
+        l.toggle(tr("At the top of the screen"), tr("It leaves the bar and opens downwards, like a dynamic island"), cfg.pill.on_top, |c| c.pill.on_top ^= true);
+        if cfg.pill.on_top && cfg.pill.music {
+            l.toggle(tr("Point at the music to open the player"), "", cfg.pill.by_pointing, |c| c.pill.by_pointing ^= true);
+        }
+    }
     let rests = at_rest();
     let widest = rests.iter().map(|r| l.ui.p.measure(r.1, 13.0, 600)).fold(0.0, f32::max);
     let label = rests.iter().find(|r| r.0 == cfg.pill.at_rest).map_or("", |r| r.1);
@@ -989,7 +998,10 @@ fn home(l: &mut List) {
     l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);
     l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
     l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
-    l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
+    // Otherwise it is where the clock is.
+    if !cfg.status.calendar {
+        l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
+    }
     l.section(tr("Timer and focus"));
     l.toggle(tr("Ring when the time is up"), "", cfg.home.ring, |c| c.home.ring ^= true);
     l.pick(tr("Quick timers"), tr("Minutes"), picks!(cfg.home.timers, home.timers; "3 · 10" => [3, 10], "5 · 15" => [5, 15], "10 · 30" => [10, 30], "20 · 60" => [20, 60]));
@@ -1438,6 +1450,8 @@ mod tests {
             "general.name",
             "general.welcomed",
             "games.exes",
+            "bar.hide_after",
+            "bar.leave_distance",
             "bar.pins",
             "bar.start_pins",
             "bar.hidden_apps",

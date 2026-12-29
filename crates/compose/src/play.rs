@@ -59,6 +59,32 @@ impl Carrier {
         scale(&self.visual, None, to.scale, on, after)?;
         fade_late(&self.visual, 0.0, time, after)
     }
+    /// Crouch, jump `up` pixels away from the edge and drop over it, down to `to`.
+    pub fn leap(&self, to: f32, up: f32, after: Duration, time: Duration) -> Result<()> {
+        self.gone.set(Some(Instant::now() + after + time));
+        let c = self.visual.Compositor()?;
+        let rise = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.2, Y: 0.75 }, Vector2 { X: 0.45, Y: 1.0 })?;
+        let fall = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.55, Y: 0.0 }, Vector2 { X: 0.85, Y: 0.35 })?;
+        let up = -up.copysign(to);
+        // Every movement begins with what is there now, so that it can turn around halfway.
+        let through = |name: &HSTRING, keys: &[(f32, f32, &CubicBezierEasingFunction)]| -> Result<()> {
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            for (t, x, e) in keys {
+                a.InsertKeyFrameWithEasingFunction(*t, *x, *e)?;
+            }
+            a.SetDuration(span(time))?;
+            if !after.is_zero() {
+                a.SetDelayTime(span(after))?;
+            }
+            self.visual.StartAnimation(name, &a)
+        };
+        through(h!("Offset.X"), &[(1.0, 0.0, &rise)])?;
+        through(h!("Offset.Y"), &[(0.12, 0.0, &rise), (0.46, up, &rise), (1.0, to, &fall)])?;
+        through(h!("Scale.X"), &[(0.12, 1.03, &rise), (0.40, 0.98, &rise), (1.0, 0.94, &fall)])?;
+        through(h!("Scale.Y"), &[(0.12, 0.92, &rise), (0.40, 1.05, &rise), (1.0, 1.08, &fall)])?;
+        // By then it is over the edge.
+        through(h!("Opacity"), &[(0.86, 1.0, &rise), (1.0, 0.0, &fall)])
+    }
 }
 
 /// Leave the ground and land again, squashed a little on both occasions. `to`: how far it gets, in one of the four

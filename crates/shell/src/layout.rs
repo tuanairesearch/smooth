@@ -50,9 +50,13 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
     // A panel that grows out of the pill brings it back while it is open.
-    if (st.pill_away(ctx.monitor) && grown.is_none_or(|g| g.0 != Island::Pill)) || tells_beside(st, ctx.monitor) {
+    let away = st.pill_away(ctx.monitor) && grown.is_none_or(|g| g.0 != Island::Pill);
+    let up = st.cfg.pill_up();
+    if away || up || tells_beside(st, ctx.monitor) {
         items.retain(|i| i.kind != Island::Pill);
     }
+    // At the top of the screen it opens without moving anyone.
+    let (risen, grown) = if up { (grown.filter(|g| g.0 == Island::Pill), grown.filter(|g| g.0 != Island::Pill)) } else { (None, grown) };
     // The apps take what the others leave.
     let always = if bar.recycle_bin { 2.0 } else { 1.0 } * bar::SLOT;
     let owner = grown.map(|(i, _)| i);
@@ -108,7 +112,19 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         // Up to here all counts from where the bar begins, which is the right end.
         out.iter_mut().for_each(|p| p.1 = p.1.mirror(ctx.w));
     }
+    if up && !away && order.contains(&Island::Pill) {
+        let (len, deep) = risen.map_or_else(|| bar::size(st, sh, *ctx, Island::Pill), |g| g.1);
+        out.push((Island::Pill, Edge::Top.place((ctx.w, ctx.h), Seat { at: alone(st, *ctx, len), len, off: margin, deep })));
+    }
     out
+}
+/// The edge something opens away from: the one its owner is at. A pill at the top of the screen has one of its own.
+pub fn edge_by(st: &State, ctx: Ctx, from: Rect) -> Edge {
+    if st.cfg.pill_up() && from.cy() < ctx.h / 2.0 {
+        Edge::Top
+    } else {
+        st.cfg.bar.edge
+    }
 }
 /// Whether the pill tells something next to an upright bar that has no place for it at rest.
 fn tells_beside(st: &State, monitor: isize) -> bool {
@@ -132,7 +148,7 @@ fn lay_pill(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
 
 /// How far from the edge a floating panel starts. Keeps the whole row clear, even when a notification makes the pill taller.
 fn inset(st: &State, monitor: isize) -> f32 {
-    let pill = if st.cfg.bar.edge.upright() { bar::PILL_H } else { bar::pill_height(st, monitor) };
+    let pill = if st.cfg.bar.edge.upright() || st.cfg.pill_up() { bar::PILL_H } else { bar::pill_height(st, monitor) };
     st.cfg.bar.distance + pill + if st.cfg.bar.magnify { 16.0 } else { 10.0 }
 }
 /// How tall a panel of an island can be.
@@ -166,7 +182,7 @@ pub fn no_room(st: &State, sh: &Shared, mut ctx: Ctx) -> Vec<Island> {
 pub fn alone(st: &State, ctx: Ctx, len: f32) -> f32 {
     let whole = st.cfg.bar.edge.turn((ctx.w, ctx.h)).0;
     let far = (whole - st.cfg.bar.distance - len).floor();
-    match st.cfg.bar.zone(Island::Pill) {
+    match st.cfg.bar.zone(Island::Pill).filter(|_| !st.cfg.pill_up()) {
         Some(Zone::Left) => {
             if mirrored(st) {
                 far
@@ -190,10 +206,12 @@ pub fn hold(st: &State, ctx: Ctx, places: &mut Vec<(Island, Rect)>, i: Island, x
     // From where the row begins, and back again.
     let from = |x: f32, w: f32| if mirrored(st) { ctx.w - x - w } else { x };
     let Some(dx) = places.iter().find(|p| p.0 == i).map(|p| from(x, p.1.w) - from(p.1.x, p.1.w)).filter(|dx| *dx != 0.0) else { return };
-    let row: Vec<_> = places.iter().map(|(k, r)| Placed { kind: *k, x: from(r.x, r.w) + if zone(*k) == zone(i) { dx } else { 0.0 }, w: r.w }).collect();
+    // What is at the other edge is in nobody's way.
+    let beside = |k: Island| st.cfg.edge_of(k) == st.cfg.edge_of(i);
+    let row: Vec<_> = places.iter().filter(|p| beside(p.0)).map(|(k, r)| Placed { kind: *k, x: from(r.x, r.w) + if zone(*k) == zone(i) { dx } else { 0.0 }, w: r.w }).collect();
     let Some(panel) = row.iter().find(|p| p.kind == i) else { return };
     let row = make_room(&row, *panel, ctx.w, GAP, st.cfg.bar.distance);
-    places.retain_mut(|(k, r)| row.iter().find(|p| p.kind == *k).map(|p| r.x = from(p.x, r.w)).is_some());
+    places.retain_mut(|(k, r)| !beside(*k) || row.iter().find(|p| p.kind == *k).map(|p| r.x = from(p.x, r.w)).is_some());
 }
 
 /// As close to that place as the edges of the screen allow.
@@ -212,14 +230,14 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
-    let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
+    let (edge, screen) = (edge_by(st, ctx, from), (ctx.w, ctx.h));
     let (from, (len, deep)) = (edge.seat(screen, from), edge.turn(s));
     let off = from.far().max(st.cfg.bar.distance + bar::PILL_H - 3.0) + gap;
     within(ctx, edge.place(screen, Seat { at: from.middle() - len / 2.0, len, off, deep }))
 }
 /// A menu at a point: beside the pointer, where one reads on, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
-    let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
+    let (edge, screen) = (edge_by(st, ctx, rect(x, y, 0.0, 0.0)), (ctx.w, ctx.h));
     let point = edge.seat(screen, rect(x, y, 0.0, 0.0));
     if point.off < strip(st) {
         return above(st, ctx, edge.place(screen, Seat { off: strip(st), ..point }), s, 4.0);
@@ -336,6 +354,45 @@ mod tests {
         // A menu opens to the left of the pointer, and still fits.
         assert_eq!(super::at(&st, ctx, 900.0, 400.0, (200.0, 300.0)), rect(700.0, 400.0, 200.0, 300.0));
         assert!(on_screen(ctx, super::at(&st, ctx, 60.0, 400.0, (200.0, 300.0))));
+    }
+    #[test]
+    fn a_pill_at_the_top_is_in_nobodys_way() {
+        let sh = shared();
+        for (w, h) in [(1366.0, 768.0), (1920.0, 1080.0), (2048.0, 1152.0), (2560.0, 1440.0)] {
+            let (mut ctx, mut st) = screen(w, h);
+            let place = |v: &[(Island, Rect)], i: Island| v.iter().find(|p| p.0 == i).map(|p| p.1).unwrap();
+            let below = place(&islands(&st, &sh, &mut ctx, None), Island::Pill);
+            st.cfg.pill.on_top = true;
+            let rest = islands(&st, &sh, &mut ctx, None);
+            let pill = place(&rest, Island::Pill);
+            assert!(below.y > h / 2.0 && pill.y == st.cfg.bar.distance && (pill.w, pill.h) == (below.w, below.h));
+            assert!((pill.cx() - w / 2.0).abs() <= 1.0, "in the middle");
+            // It opens downwards, and the bar does not move for that.
+            for size in [(456.0, 152.0), (456.0, 600.0)] {
+                let open = islands(&st, &sh, &mut ctx, Some((Island::Pill, size)));
+                let r = place(&open, Island::Pill);
+                assert!((r.w, r.h) == size && r.y == pill.y && (r.cx() - w / 2.0).abs() <= 1.0);
+                assert!(open.iter().zip(&rest).all(|(a, b)| a.0 == Island::Pill || a == b));
+            }
+            // What belongs to it is below it, and what belongs to the bar is above that.
+            let words = (120.0, 30.0);
+            assert!(above(&st, ctx, pill, words, 9.0).y >= pill.bottom());
+            assert!(above(&st, ctx, place(&rest, Island::Status), words, 9.0).bottom() <= place(&rest, Island::Status).y);
+            assert!(at(&st, ctx, pill.cx(), pill.cy(), (240.0, 300.0)).y >= pill.bottom());
+            // Quick settings keep their place without a thought for it.
+            let mut held = islands(&st, &sh, &mut ctx, Some((Island::Status, (384.0, 500.0))));
+            let x = place(&held, Island::Status).x - 20.0;
+            hold(&st, ctx, &mut held, Island::Status, x);
+            assert_eq!((place(&held, Island::Pill), place(&held, Island::Status).x), (pill, x));
+            // Any other bar has the pill on it.
+            for edge in [Edge::Top, Edge::Left, Edge::Right] {
+                st.cfg.bar.edge = edge;
+                let with = islands(&st, &sh, &mut ctx, None);
+                st.cfg.pill.on_top = false;
+                assert_eq!(with, islands(&st, &sh, &mut ctx, None));
+                st.cfg.pill.on_top = true;
+            }
+        }
     }
     #[test]
     fn a_card_in_a_corner_is_clear_of_the_bar() {

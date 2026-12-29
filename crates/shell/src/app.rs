@@ -3,7 +3,7 @@
 use crate::ask::Audience;
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg};
-use crate::overlay::{floats, in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::overlay::{floats, in_the_middle, with_pill, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::ui::g;
@@ -20,6 +20,7 @@ use smooth_core::config::{
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
 use smooth_core::jumps::{has_recent, Group};
+use smooth_core::leave::Leaving;
 use smooth_core::lyrics::{self, Song};
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
@@ -38,6 +39,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Milliseconds until the computer is measured again; `None` when nobody would see it. `looks`: how often it was since somebody could see it.
@@ -85,6 +87,14 @@ pub enum Tick {
     StartGroup,
     /// The pointer left a preview.
     Unhover,
+    /// Has the pointer gone away from the open panel?
+    Stray,
+    /// Is it still at the bar that it called?
+    Near,
+    /// The others have gone, and the pill can take the middle.
+    Centre,
+    /// The pointer rests on the music at the top of the screen.
+    Point,
     /// Nothing has come of what was started.
     Passing,
     /// Put what was chosen where the user was writing.
@@ -341,6 +351,11 @@ pub struct App {
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
+    /// The bar stays until then, although the pointer has gone.
+    lingers: Instant,
+    leaving: Leaving,
+    /// Until then the pill that is no longer pinned draws its panel in. After that it leaves.
+    draws_in: Instant,
     pub game: bool,
     /// Windows is in Xbox mode, which has no place for a taskbar.
     xbox: bool,
@@ -527,6 +542,9 @@ impl App {
             covered: vec![],
             reached: vec![],
             revealed: None,
+            lingers: Instant::now(),
+            leaving: Leaving::default(),
+            draws_in: Instant::now(),
             game: false,
             xbox: false,
             explorer: taskbar::main_bar(),
@@ -1030,11 +1048,30 @@ impl App {
                     self.close(false);
                 }
             }
+            Tick::Stray => self.stray(),
+            Tick::Point => self.unfold_music(),
+            Tick::Centre => {
+                let now = Instant::now();
+                let next: Vec<Instant> = self.screens.iter_mut().filter_map(|s| s.centre(now)).collect();
+                for t in next {
+                    self.at(Tick::Centre, t);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Tick::Near => {
+                let near = self.revealed.and_then(|m| self.screen(m)).map(|s| self.near(s));
+                match near {
+                    Some(true) => self.after(Tick::Near, 50),
+                    Some(false) if !self.in_use() => self.look_around(),
+                    _ => {}
+                }
+            }
             Tick::Reveal => {
                 // A window may have come into the corner by now.
                 self.look_around();
                 if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
+                    self.lingers = Instant::now() + self.linger();
                     self.look_around();
                 }
             }
@@ -2207,7 +2244,8 @@ impl App {
         if s.edge.upright() {
             return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
         }
-        (self.st.cfg.pill.keys && what == Pill::Media).then_some((s.m.id, f.rect.w))
+        // Where the player opens for it, that has them.
+        (self.st.cfg.pill.keys && what == Pill::Media && !self.unfolds(s.m.id)).then_some((s.m.id, f.rect.w))
     }
     /// Its keys come when the pointer rests there, not when it passes by, and go with it.
     pub fn media_keys(&mut self) {
@@ -2522,11 +2560,17 @@ impl App {
         if let Some(m) = self.revealed {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
-            let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None) || self.in_tray_menu();
-            if !near && !busy {
-                self.revealed = None;
-            } else {
+            let now = Instant::now();
+            if near || self.in_use() {
+                self.lingers = now + self.linger();
                 self.after(Tick::Look, 400);
+                if near {
+                    self.after(Tick::Near, 50);
+                }
+            } else if now < self.lingers && !covered.contains(&m) {
+                self.at(Tick::Look, self.lingers);
+            } else {
+                self.revealed = None;
             }
         }
         let moved = std::mem::replace(&mut self.covered, covered) != self.covered;
@@ -2538,6 +2582,65 @@ impl App {
             self.close(false);
         }
         self.aside();
+    }
+    fn linger(&self) -> Duration {
+        Duration::from_millis(self.st.cfg.bar.hide_after as u64)
+    }
+    /// Is something of the bar still in use, so that it stays? Not what the pill does at the top of the screen.
+    fn in_use(&self) -> bool {
+        let up = self.st.cfg.pill_up();
+        let panel = self.panel().is_some_and(|w| !up || !with_pill(w));
+        let menu = self.shown.menu.as_ref().is_some_and(|p| !self.of_the_top(p));
+        panel || menu || !matches!(self.grab, crate::input::Grab::None) && !self.over_the_top() || self.in_tray_menu()
+    }
+    /// Was a menu opened at a pill at the top of the screen, or in what it has opened into?
+    fn of_the_top(&self, menu: &Panel) -> bool {
+        self.st.cfg.pill_up() && self.screen(menu.monitor).is_some_and(|s| crate::layout::edge_by(&self.st, s.ctx, menu.from) != s.edge)
+    }
+    fn over_the_top(&self) -> bool {
+        self.st.cfg.pill_up() && matches!(self.hover, Some((_, Slot::Bar(Island::Pill), _)))
+    }
+    /// Watch whether the pointer goes away from the panel that was just opened. Outside of our glass nobody tells us about
+    /// the pointer, so while a panel is open we look.
+    pub fn watch_pointer(&mut self) {
+        // Whoever clicked has the pointer on something of ours.
+        self.leaving = if self.hover.is_some() { Leaving::default() } else { Leaving::by_key(self.pointer(), Instant::now()) };
+        self.later(Tick::Stray, 100);
+    }
+    fn stray(&mut self) {
+        let limit = self.st.cfg.bar.leave_distance as f32;
+        let leaves = matches!(self.panel(), Some(What::Home | What::Player | What::Calendar | What::Start | What::Clips | What::Weather | What::Quick(_) | What::Widget(_)));
+        if !leaves || self.soft || limit == 0.0 || self.run.hands_off {
+            return;
+        }
+        let at @ (x, y) = self.pointer();
+        let gap = self.shown.panel.as_ref().and_then(|p| self.screen(p.monitor)).and_then(|s| {
+            let (x, y) = s.desktop_point(x, y);
+            s.gap(x, y)
+        });
+        // Half a sentence is not thrown away, nor what is being dragged out.
+        let writing = self.st.field.is_some_and(|f| !self.st.draft(f).trim().is_empty());
+        let holding = !matches!(self.grab, crate::input::Grab::None) || self.taking.is_some() || util::pressed(VK_LBUTTON);
+        let busy = writing || holding || self.shown.menu.is_some() || self.in_tray_menu();
+        if gap.is_some_and(|g| self.leaving.look(at, g, limit, busy, Instant::now())) {
+            self.close(true);
+        } else {
+            self.after(Tick::Stray, 100);
+        }
+    }
+    /// The island at the top opens into the player under a pointer that rests on it, and draws in once that is gone.
+    fn unfold_music(&mut self) {
+        let Some((win, Slot::Bar(Island::Pill), _)) = self.hover else { return };
+        let Some((monitor, from)) = self.screens.iter().find(|s| s.input == win).map(|s| (s.m.id, s.anchor(&self.st))) else { return };
+        if self.unfolds(monitor) && matches!(self.grab, crate::input::Grab::None) && self.shown.menu.is_none() {
+            // What the pill had to say about itself is out of date.
+            self.cancel(Tick::Tip);
+            self.open_soft(What::Player, monitor, from);
+        }
+    }
+    /// Would the player open for a pointer on the pill of this screen?
+    pub fn unfolds(&self, monitor: isize) -> bool {
+        self.st.cfg.pill_up() && self.st.cfg.pill.by_pointing && self.shown.panel.is_none() && self.st.pill(monitor) == Pill::Media
     }
     /// Show as much of the bar on each screen as is wanted there.
     pub fn aside(&mut self) {
@@ -2552,28 +2655,37 @@ impl App {
             // It does not leave from under the pointer, except for something that is full screen.
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
+                self.lingers = Instant::now() + self.linger();
                 self.after(Tick::Look, 400);
+                self.after(Tick::Near, 50);
             }
             // As the taskbar of Windows does, until somebody has looked.
             let called = away && !full && self.st.cfg.bar.on_alert && self.st.alerts(id) && !self.quiet();
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
-            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
+            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id && !self.of_the_top(p));
             // A screenshot preview can float above the pill while the other islands stay hidden.
             let shot = panel.is_some() && self.panel() == Some(&What::Shot);
+            // Kept on the screen, the pill stands there without the others, and opens there too. At the top it always does.
+            let up = self.st.cfg.pill_up();
+            let kept = (up || self.st.cfg.home.pinned || self.st.loose || Instant::now() < self.draws_in) && !full;
+            let own = panel.is_some() && self.panel().is_some_and(with_pill);
+            let alone = own && (up || kept && s.side == Side::Pill);
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
-                used: called || panel == Some(false) && !shot || panel.is_none() && menu,
+                used: called || panel == Some(false) && !shot && !alone || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(id, full),
+                news: pointed || shot || kept || up && own || self.news(id, full),
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
-                self.screens[n].step_aside(&self.st, self.motion, side, from);
+                if let Some(t) = self.screens[n].step_aside(&self.st, self.motion, side, from) {
+                    self.at(Tick::Centre, t);
+                }
                 self.dirty |= topic::CLOCK;
             }
             if pointed {
@@ -2707,6 +2819,7 @@ impl App {
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
+        self.watch_pointer();
         self.cover();
         // Before the keyboard: a hidden window cannot have it.
         self.leave_to_game();
@@ -2858,6 +2971,17 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        // The bar does not leave before what was open on it has drawn back into it.
+        let on_bar = !self.st.cfg.pill_up() || !with_pill(&p.what);
+        if on_bar && !self.game && !self.covered.contains(&p.monitor) && self.screen(p.monitor).is_some_and(|s| s.side == Side::Here) {
+            self.revealed = Some(p.monitor);
+            self.lingers = Instant::now() + self.linger().max(Duration::from_millis(250));
+            self.at(Tick::Look, self.lingers);
+        }
+        if std::mem::take(&mut self.st.loose) && self.screen(p.monitor).is_some_and(|s| s.side == Side::Pill) {
+            self.draws_in = Instant::now() + Duration::from_millis(250);
+            self.at(Tick::Look, self.draws_in);
+        }
         self.cover();
         match p.what {
             What::Switcher => self.clear_switch(),

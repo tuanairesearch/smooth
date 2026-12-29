@@ -314,6 +314,12 @@ impl App {
             }
             Act::CloseWindow(h) => self.close_window(h),
 
+            Act::PinHome => {
+                let stands = self.screen(at.monitor).is_some_and(|s| s.side == crate::overlay::Side::Pill);
+                self.st.loose = self.st.cfg.home.pinned && stands && self.shown.panel.is_some();
+                self.set(|c| c.home.pinned ^= true);
+            }
+            Act::LiftPill => self.set(|c| c.pill.on_top ^= true),
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {
                     // Do not wait for the player to answer.

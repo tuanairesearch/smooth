@@ -215,6 +215,22 @@ impl Motion {
     pub fn sinking(&self) -> Duration {
         self.time(260.0)
     }
+    /// The bar jumps up a little and drops over the edge of the screen; not for those who like it calm.
+    pub fn leap(&self) -> Duration {
+        if self.style == Style::Calm {
+            Duration::ZERO
+        } else {
+            self.time(420.0)
+        }
+    }
+    /// The pill walks between its place in the bar and the middle of the screen, or up to the top of it,
+    pub fn stroll(&self) -> Option<Spring> {
+        self.spring(14.0, 0.92)
+    }
+    /// and by then it is out of the way of the others.
+    pub fn strolled(&self) -> Duration {
+        self.time(340.0)
+    }
     /// When the wave that starts at the pointer gets `far` away from it.
     pub fn wave(&self, far: f32) -> Duration {
         self.time((far / 8.0).clamp(0.0, 120.0))

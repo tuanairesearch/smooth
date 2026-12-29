@@ -328,6 +328,10 @@ pub enum Act {
     /// Show all notifications of a sender, or only the newest again.
     Unfold(String),
     NotesClear,
+    /// Keep the pill when the bar leaves, or no longer.
+    PinHome,
+    /// Send the pill to the top of the screen, or call it back into the bar.
+    LiftPill,
     CopyCode,
     Day(Date),
     Forecast(usize),
@@ -777,6 +781,8 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    /// No longer pinned, but what is open in the pill stays where it is until it is closed.
+    pub loose: bool,
     /// All screens with a bar.
     pub bars: Vec<isize>,
     /// All that are connected, the main one first, with a bar or without.
@@ -963,6 +969,7 @@ impl State {
             pointed: None,
             monitor: 0,
             main: 0,
+            loose: false,
             bars: vec![],
             displays: vec![],
             only: None,
