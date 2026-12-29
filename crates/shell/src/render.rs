@@ -864,7 +864,7 @@ fn leaf(p: &mut Painter, st: &State, ctx: Ctx, out: &Out) {
     let Some(l) = out.leaf else { return };
     p.inner(l.title, |p| leaf_title(&mut Ui::new(p, st, ctx), &l));
     for i in 0..l.weeks {
-        p.inner(l.row(i).offset(l.area.x, l.area.y), |p| leaf_week(&mut Ui::new(p, st, ctx), &l, i));
+        p.inner(l.row(i).offset(l.area.x, l.area.y), |p| leaf_week(&mut Ui::new(p, st, ctx), &l, l.week(i)));
     }
     if let Some(r) = l.chosen {
         p.fill(r.center(DAY, DAY), 12.0, st.pal.accent);

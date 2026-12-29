@@ -249,7 +249,7 @@ impl Body {
     }
     /// Come up into its place.
     fn rise(&self, cx: &Cx, after: Duration) -> Result<()> {
-        let (y, on) = (px(self.area, cx.scale).y, cx.motion.turn());
+        let (y, on) = (px(self.area, cx.scale).y, cx.motion.panel());
         fade(&self.clip, Some(0.0), 1.0, cx.motion.content_in(), after)?;
         go(&self.clip, h!("Offset.Y"), on.map(|_| y + 12.0 * cx.scale), y, on, after)
     }
@@ -404,158 +404,259 @@ impl Body {
     }
 }
 
-/// How far beside the days they can still be seen while they turn: to the edge of the panel.
-const BESIDE: f32 = 18.0;
-/// And above and below, for the mark when it goes a little too far.
-const OVER: f32 = 6.0;
-/// The days of the calendar. A leaf comes in from the side it turns to, one week after the other, and the mark of the
-/// chosen day glides over it.
-struct Leaves {
-    at: Leaf,
-    /// Cuts off what is beside the panel.
-    clip: ContainerVisual,
-    rows: Vec<Layer>,
-    /// The mark and the day on it.
-    stamp: ContainerVisual,
+/// What is on its way out: from where to take it, and when.
+type Gone = Vec<(ContainerVisual, Visual, Instant)>;
+
+/// How far around the days they can still be seen, for the mark when it goes a little too far.
+const OVER: f32 = 4.0;
+/// A week of the calendar.
+struct Week {
+    /// How many places it is below the first one that was ever shown.
+    slot: i64,
+    first: Date,
+    host: ContainerVisual,
+    days: Layer,
+}
+/// The mark of the chosen day, and the day on it.
+struct Stamp {
+    host: ContainerVisual,
     mark: Frame,
     day: Option<(Date, Layer)>,
+}
+/// The days of the calendar: one long strip of weeks behind a window. From month to month it rolls up and down, and the
+/// mark of the chosen day glides over it.
+struct Leaves {
+    at: Leaf,
+    /// Where on the strip its first week is.
+    slot: i64,
+    window: ContainerVisual,
+    strip: ContainerVisual,
+    weeks: Vec<Week>,
+    stamp: Stamp,
     head: ContainerVisual,
-    title: Layer,
+    title: (String, Layer),
+    /// When it has stopped, and the weeks that are out of sight can go.
+    rests: Option<Instant>,
+}
+fn paint_part(cx: &Cx, l: &Layer, w: f32, h: f32, view: impl Fn(&mut Ui)) -> Result<()> {
+    l.paint(w, h, cx.scale, |p| {
+        let mut ui = Ui::new(p, cx.st, cx.ctx);
+        view(&mut ui);
+        ui.done();
+    })
 }
 impl Leaves {
     /// `below`: what it goes right above.
     fn new(cx: &Cx, root: &ContainerVisual, below: &Visual, at: Leaf) -> Result<Leaves> {
-        let (c, k) = (&cx.gfx.compositor, cx.scale);
-        let (a, t, beside, over) = (px(at.area, k), px(at.title, k), (BESIDE * k).round(), (OVER * k).round());
-        let clip = c.CreateContainerVisual()?;
-        clip.SetOffset(Vector3 { X: a.x - beside, Y: a.y - over, Z: 0.0 })?;
-        clip.SetSize(Vector2 { X: a.w + 2.0 * beside, Y: a.h + 2.0 * over })?;
-        clip.SetClip(&c.CreateInsetClip()?)?;
-        let host = c.CreateContainerVisual()?;
-        host.SetOffset(Vector3 { X: beside, Y: over, Z: 0.0 })?;
-        clip.Children()?.InsertAtTop(&host)?;
-        let rows = (0..at.weeks)
-            .map(|i| {
-                let l = cx.gfx.layer()?;
-                glide(&l.visual, 0.0, Self::top(&at, i, k), None)?;
-                host.Children()?.InsertAtTop(&l.visual)?;
-                Ok(l)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let stamp = c.CreateContainerVisual()?;
-        let mark = Frame::new(cx.gfx, (a.w + 2.0 * over, a.h + 2.0 * over), 0.0, cx.st.pal.accent)?;
-        mark.visual.SetOffset(Vector3 { X: -over, Y: -over, Z: 0.0 })?;
-        stamp.Children()?.InsertAtTop(&mark.visual)?;
-        host.Children()?.InsertAtTop(&stamp)?;
-        let head = c.CreateContainerVisual()?;
-        head.SetOffset(Vector3 { X: t.x, Y: t.y, Z: 0.0 })?;
+        let c = &cx.gfx.compositor;
+        let (window, strip, head) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?, c.CreateContainerVisual()?);
+        window.SetClip(&c.CreateInsetClip()?)?;
+        window.Children()?.InsertAtTop(&strip)?;
         let title = cx.gfx.layer()?;
         head.Children()?.InsertAtTop(&title.visual)?;
-        for v in [&clip, &head] {
+        for v in [&window, &head] {
             root.Children()?.InsertAbove(v, below)?;
         }
-        Ok(Leaves { at, clip, rows, stamp, mark, day: None, head, title })
+        let stamp = Self::stamp(cx, &strip, &at, 0)?;
+        let mut new = Leaves { at, slot: 0, window, strip, weeks: vec![], stamp, head, title: (String::new(), title), rests: None };
+        new.place(cx)?;
+        glide(&new.strip, Self::over(cx), new.up(cx), None)?;
+        new.fill(cx, 0, at.weeks as i64, false)?;
+        new.name(cx, 0.0, &mut vec![])?;
+        new.choose(cx, &mut vec![], false)?;
+        Ok(new)
     }
-    /// Where a week begins, in pixels. It must be a whole one, as everywhere.
-    fn top(at: &Leaf, week: usize, k: f32) -> f32 {
-        px(at.row(week).offset(at.area.x, at.area.y), k).y - px(at.area, k).y
+    /// From one week to the next. Whole pixels, or some of them would be blurred.
+    fn pitch(cx: &Cx) -> f32 {
+        (views::home::WEEK * cx.scale).round()
     }
-    fn paint(&self, cx: &Cx) -> Result<()> {
-        let at = &self.at;
-        let draw = |l: &Layer, w: f32, h: f32, view: &dyn Fn(&mut Ui)| {
-            l.paint(w, h, cx.scale, |p| {
-                let mut ui = Ui::new(p, cx.st, cx.ctx);
-                view(&mut ui);
-                ui.done();
-            })
-        };
-        for (i, l) in self.rows.iter().enumerate() {
-            let r = at.row(i);
-            draw(l, r.w, r.h, &|ui| views::home::leaf_week(ui, at, i))?;
-        }
-        draw(&self.title, at.title.w, at.title.h, &|ui| views::home::leaf_title(ui, at))?;
-        // The buttons beside it come and go.
-        let t = px(at.title, cx.scale);
+    fn over(cx: &Cx) -> f32 {
+        (OVER * cx.scale).round()
+    }
+    /// Where the strip has to be for the leaf to be in the window.
+    fn up(&self, cx: &Cx) -> f32 {
+        Self::over(cx) - self.slot as f32 * Self::pitch(cx)
+    }
+    fn stamp(cx: &Cx, strip: &ContainerVisual, at: &Leaf, slot: i64) -> Result<Stamp> {
+        let (a, over) = (px(at.area, cx.scale), Self::over(cx));
+        let host = cx.gfx.compositor.CreateContainerVisual()?;
+        host.SetOffset(Vector3 { X: 0.0, Y: slot as f32 * Self::pitch(cx), Z: 0.0 })?;
+        let mark = Frame::new(cx.gfx, (a.w + 2.0 * over, a.h + 2.0 * over), 0.0, cx.st.pal.accent)?;
+        mark.visual.SetOffset(Vector3 { X: -over, Y: -over, Z: 0.0 })?;
+        host.Children()?.InsertAtTop(&mark.visual)?;
+        strip.Children()?.InsertAtTop(&host)?;
+        Ok(Stamp { host, mark, day: None })
+    }
+    /// The buttons beside the title come and go, and what is above it can become larger.
+    fn place(&self, cx: &Cx) -> Result<()> {
+        let (a, t, over) = (px(self.at.area, cx.scale), px(self.at.title, cx.scale), Self::over(cx));
+        self.window.SetOffset(Vector3 { X: a.x - over, Y: a.y - over, Z: 0.0 })?;
+        self.window.SetSize(Vector2 { X: a.w + 2.0 * over, Y: a.h + 2.0 * over })?;
         self.head.SetOffset(Vector3 { X: t.x, Y: t.y, Z: 0.0 })
     }
-    /// Mark the chosen day. `gone`: where to leave what the mark was on until now.
-    fn choose(&mut self, cx: &Cx, gone: &mut Vec<(ContainerVisual, Visual, Instant)>, glides: bool) -> Result<()> {
-        let k = cx.scale;
-        let a = px(self.at.area, k);
-        let out = cx.motion.content_out();
-        let day = cx.st.day;
-        let moves = self.day.as_ref().is_some_and(|d| d.0 != day);
-        if let Some((_, old)) = self.day.take_if(|_| moves || self.at.chosen.is_none()) {
-            fade(&old.visual, None, 0.0, out, Duration::ZERO)?;
-            gone.push((self.stamp.clone(), old.visual.cast()?, Instant::now() + out));
+    /// See to it that there is a week at each place from `from` to `to`. `soft`: in sight, so it must not simply be there.
+    fn fill(&mut self, cx: &Cx, from: i64, to: i64, soft: bool) -> Result<()> {
+        let (r, at) = (self.at.row(0), self.at);
+        for slot in from..to {
+            let first = at.first.add((slot - self.slot) * 7);
+            if let Some(k) = self.weeks.iter().position(|w| w.slot == slot) {
+                if self.weeks[k].first == first {
+                    continue;
+                }
+                let _ = self.strip.Children()?.Remove(&self.weeks.remove(k).host);
+            }
+            let (host, days) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
+            glide(&host, 0.0, slot as f32 * Self::pitch(cx), None)?;
+            host.Children()?.InsertAtTop(&days.visual)?;
+            self.strip.Children()?.InsertAtBottom(&host)?;
+            paint_part(cx, &days, r.w, r.h, |ui| views::home::leaf_week(ui, &at, first))?;
+            if soft {
+                fade(&host, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+            }
+            self.weeks.push(Week { slot, first, host, days });
         }
-        let Some(cell) = self.at.chosen else { return self.mark.hide(out) };
-        let q = px(cell.center(views::home::DAY, views::home::DAY), k).offset(-a.x, -a.y);
-        self.mark.color(cx.gfx, cx.st.pal.accent)?;
-        let over = (OVER * k).round();
-        self.mark.go(q.offset(over, over), 12.0 * k, cx.motion.turn().filter(|_| glides), Duration::ZERO)?;
-        if self.day.is_none() {
+        Ok(())
+    }
+    /// Write what it is called. `from`: how far away the new name starts when it is another one.
+    fn name(&mut self, cx: &Cx, from: f32, gone: &mut Gone) -> Result<()> {
+        let (at, name) = (self.at, cx.st.month_year(cx.st.day));
+        let (time, on) = (cx.motion.content_in(), cx.motion.roll());
+        if from != 0.0 && self.title.0 != name {
+            let new = cx.gfx.layer()?;
+            self.head.Children()?.InsertAtTop(&new.visual)?;
+            fade(&new.visual, Some(0.0), 1.0, time, Duration::ZERO)?;
+            go(&new.visual, h!("Offset.Y"), on.map(|_| from), 0.0, on, Duration::ZERO)?;
+            let old = std::mem::replace(&mut self.title.1, new);
+            fade(&old.visual, None, 0.0, cx.motion.content_out(), Duration::ZERO)?;
+            go(&old.visual, h!("Offset.Y"), None, -from, on, Duration::ZERO)?;
+            gone.push((self.head.clone(), old.visual.cast()?, Instant::now() + cx.motion.content_out()));
+        }
+        self.title.0 = name;
+        paint_part(cx, &self.title.1, at.title.w, at.title.h, |ui| views::home::leaf_title(ui, &at))
+    }
+    /// The same days, but another one of them may be chosen, or there is something else to do on them.
+    fn stay(&mut self, cx: &Cx, at: Leaf, gone: &mut Gone) -> Result<()> {
+        let was = std::mem::replace(&mut self.at, at);
+        self.place(cx)?;
+        let r = at.row(0);
+        for w in &self.weeks {
+            paint_part(cx, &w.days, r.w, r.h, |ui| views::home::leaf_week(ui, &at, w.first))?;
+        }
+        self.name(cx, 0.0, gone)?;
+        let sized = (was.area.w, was.area.h) != (at.area.w, at.area.h);
+        if sized {
+            self.renew(cx)?;
+        }
+        self.choose(cx, gone, !sized)
+    }
+    /// A mark for the place where the leaf is now, instead of the old one.
+    fn renew(&mut self, cx: &Cx) -> Result<()> {
+        let new = Self::stamp(cx, &self.strip, &self.at, self.slot)?;
+        let old = std::mem::replace(&mut self.stamp, new);
+        self.strip.Children()?.Remove(&old.host)
+    }
+    /// Roll to other days.
+    fn turn(&mut self, cx: &Cx, at: Leaf, gone: &mut Gone) -> Result<()> {
+        let m = cx.motion;
+        let (was, from) = (std::mem::replace(&mut self.at, at), self.slot);
+        let near = was.weeks_to(&at);
+        let way = if at.first < was.first { -1 } else { 1 };
+        // What is far away comes right after what is there.
+        self.slot += near.unwrap_or(way * (was.weeks.max(at.weeks) as i64 + 1));
+        self.place(cx)?;
+        // Other days are those of the month now.
+        let r = at.row(0);
+        for w in &mut self.weeks {
+            if was.outside(w.first) != at.outside(w.first) {
+                let new = cx.gfx.layer()?;
+                w.host.Children()?.InsertAtTop(&new.visual)?;
+                fade(&new.visual, Some(0.0), 1.0, m.content_in(), Duration::ZERO)?;
+                let old = std::mem::replace(&mut w.days, new);
+                fade(&old.visual, None, 0.0, m.content_in(), Duration::ZERO)?;
+                gone.push((w.host.clone(), old.visual.cast()?, Instant::now() + m.content_in()));
+            }
+            paint_part(cx, &w.days, r.w, r.h, |ui| views::home::leaf_week(ui, &at, w.first))?;
+        }
+        let (start, end) = (self.slot, self.slot + at.weeks as i64);
+        match near {
+            // Also what comes by on the way.
+            Some(_) => self.fill(cx, start.min(from), end.max(from + was.weeks as i64), was.whole != at.whole)?,
+            None => self.fill(cx, start, end, false)?,
+        }
+        glide(&self.strip, Self::over(cx), self.up(cx), m.roll())?;
+        self.rests = Some(Instant::now() + m.rolls());
+        self.name(cx, way as f32 * (14.0 * cx.scale).round(), gone)?;
+        let same = near.is_some() && self.stamp.day.as_ref().is_some_and(|d| d.0 == cx.st.day);
+        if same {
+            // It is on the same day of the strip as before.
+            self.renew(cx)?;
+            return self.choose(cx, gone, false);
+        }
+        // The old one rolls away with its day.
+        let new = Self::stamp(cx, &self.strip, &at, self.slot)?;
+        let old = std::mem::replace(&mut self.stamp, new);
+        fade(&old.host, None, 0.0, m.content_in(), Duration::ZERO)?;
+        gone.push((self.strip.clone(), old.host.cast()?, Instant::now() + m.content_in()));
+        self.choose(cx, gone, false)?;
+        self.press(cx, m.content_in())
+    }
+    /// Put the mark on the chosen day.
+    fn choose(&mut self, cx: &Cx, gone: &mut Gone, glides: bool) -> Result<()> {
+        let k = cx.scale;
+        let (a, over) = (px(self.at.area, k), Self::over(cx));
+        let out = cx.motion.content_out();
+        let (day, s) = (cx.st.day, &mut self.stamp);
+        if let Some((_, old)) = s.day.take_if(|d| d.0 != day || self.at.chosen.is_none()) {
+            fade(&old.visual, None, 0.0, out, Duration::ZERO)?;
+            gone.push((s.host.clone(), old.visual.cast()?, Instant::now() + out));
+        }
+        let Some(cell) = self.at.chosen else { return s.mark.hide(out) };
+        let r = px(cell, k).offset(-a.x, -a.y);
+        let q = px(cell.center(views::home::DAY, views::home::DAY), k).offset(over - a.x, over - a.y);
+        s.mark.color(cx.gfx, cx.st.pal.accent)?;
+        s.mark.go(q, 12.0 * k, cx.motion.panel().filter(|_| glides), Duration::ZERO)?;
+        if s.day.is_none() {
             let l = cx.gfx.layer()?;
-            let r = px(cell, k).offset(-a.x, -a.y);
             glide(&l.visual, r.x, r.y, None)?;
-            self.stamp.Children()?.InsertAtTop(&l.visual)?;
+            s.host.Children()?.InsertAtTop(&l.visual)?;
             if glides {
                 // Not before the mark is there: on it the day is written in another colour.
                 fade(&l.visual, Some(0.0), 1.0, cx.motion.content_in(), out)?;
             }
-            self.day = Some((day, l));
+            s.day = Some((day, l));
         }
-        let Some((_, l)) = &self.day else { return Ok(()) };
-        l.paint(cell.w, cell.h, k, |p| {
-            let mut ui = Ui::new(p, cx.st, cx.ctx);
-            views::home::leaf_day(&mut ui);
-            ui.done();
-        })
+        s.day.as_ref().map_or(Ok(()), |(_, l)| paint_part(cx, l, cell.w, cell.h, views::home::leaf_day))
     }
-    /// Come in from `dx`, `dy` pixels away, and then the mark is put on the day.
-    fn come(&self, cx: &Cx, dx: f32, dy: f32) -> Result<()> {
-        let (m, on) = (cx.motion, cx.motion.turn());
-        let time = m.content_in().mul_f32(1.4);
-        for (i, l) in self.rows.iter().enumerate() {
-            let after = m.turning(i);
-            fade(&l.visual, Some(0.0), 1.0, time, after)?;
-            if dx != 0.0 {
-                go(&l.visual, h!("Offset.X"), on.map(|_| dx), 0.0, on, after)?;
-            }
-            if dy != 0.0 {
-                let y = Self::top(&self.at, i, cx.scale);
-                go(&l.visual, h!("Offset.Y"), on.map(|_| y + dy), y, on, after)?;
-            }
-        }
-        if dx != 0.0 {
-            fade(&self.title.visual, Some(0.0), 1.0, time, Duration::ZERO)?;
-            go(&self.title.visual, h!("Offset.X"), on.map(|_| dx.signum() * 26.0 * cx.scale), 0.0, on, Duration::ZERO)?;
-        }
+    /// The mark is only put on its day after that time.
+    fn press(&self, cx: &Cx, after: Duration) -> Result<()> {
         let Some(cell) = self.at.chosen else { return Ok(()) };
-        let c = cell.offset(-self.at.area.x, -self.at.area.y).center_point();
-        self.stamp.SetCenterPoint(Vector3 { X: c.0 * cx.scale, Y: c.1 * cx.scale, Z: 0.0 })?;
-        let after = m.turning(self.rows.len()) + m.content_out();
-        fade(&self.stamp, Some(0.0), 1.0, m.content_in(), after)?;
-        scale(&self.stamp, m.bounce().map(|_| 0.6), 1.0, m.bounce(), after)
+        let (m, c) = (cx.motion, cell.offset(-self.at.area.x, -self.at.area.y).center_point());
+        self.stamp.host.SetCenterPoint(Vector3 { X: c.0 * cx.scale, Y: c.1 * cx.scale, Z: 0.0 })?;
+        fade(&self.stamp.host, Some(0.0), 1.0, m.content_in(), after)?;
+        scale(&self.stamp.host, m.bounce().map(|_| 0.6), 1.0, m.bounce(), after)
     }
-    /// Make room for the next one. Returns how long it can still be seen.
-    fn leave(&self, cx: &Cx, dx: f32) -> Result<Duration> {
-        let m = cx.motion;
-        let time = m.content_in();
-        for (i, l) in self.rows.iter().enumerate() {
-            let after = m.turning(i).mul_f32(0.5);
-            fade(&l.visual, None, 0.0, time, after)?;
-            if dx != 0.0 {
-                go(&l.visual, h!("Offset.X"), None, dx, m.retreat(), after)?;
-            }
+    /// The panel opens: one week after the other comes up into its place.
+    fn come(&self, cx: &Cx) -> Result<()> {
+        let (m, on) = (cx.motion, cx.motion.panel());
+        for w in &self.weeks {
+            let (y, after) = (w.slot as f32 * Self::pitch(cx), m.turning(w.slot.max(0) as usize));
+            fade(&w.host, Some(0.0), 1.0, m.content_in().mul_f32(1.4), after)?;
+            go(&w.host, h!("Offset.Y"), on.map(|_| y + 14.0 * cx.scale), y, on, after)?;
         }
-        for v in [self.stamp.cast::<Visual>()?, self.title.visual.cast()?] {
-            fade(&v, None, 0.0, m.content_out(), Duration::ZERO)?;
+        self.press(cx, m.turning(self.weeks.len()) + m.content_out())
+    }
+    /// Let go of the weeks that have rolled out of sight. Returns when to call again.
+    fn tick(&mut self, now: Instant) -> Option<Instant> {
+        let t = self.rests?;
+        if now < t {
+            return Some(t);
         }
-        if dx != 0.0 {
-            go(&self.title.visual, h!("Offset.X"), None, dx.signum() * 26.0 * cx.scale, m.retreat(), Duration::ZERO)?;
+        self.rests = None;
+        let shown = self.slot..self.slot + self.at.weeks as i64;
+        for w in self.weeks.extract_if(.., |w| !shown.contains(&w.slot)) {
+            let _ = self.strip.Children().and_then(|c| c.Remove(&w.host));
         }
-        Ok(time + m.turning(self.rows.len()).mul_f32(0.5))
+        None
     }
 }
 
@@ -636,8 +737,7 @@ pub struct Page {
     marquee: Option<(Rect, String, Marquee)>,
     verse: Option<(Rect, String, Verse)>,
     sprites: HashMap<String, Live>,
-    /// On their way out: from where to take them, and when.
-    gone: Vec<(ContainerVisual, Visual, Instant)>,
+    gone: Gone,
     turned: bool,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
@@ -797,46 +897,26 @@ impl Page {
         Ok(())
     }
 
-    /// Show the leaf of the calendar that is asked for.
+    /// Show the days of the calendar that are asked for.
     fn leaf(&mut self, cx: &Cx) -> Result<()> {
         let Some(at) = self.out.leaf else {
             if let Some(l) = self.leaves.take() {
-                self.drop_part(&l.clip);
+                self.drop_part(&l.window);
                 self.drop_part(&l.head);
             }
             return Ok(());
         };
-        if let Some(l) = self.leaves.as_mut().filter(|l| l.at.same(&at) && l.at.area == at.area) {
-            l.at = at;
-            l.paint(cx)?;
-            return l.choose(cx, &mut self.gone, true);
+        if let Some(l) = &mut self.leaves {
+            return if l.at.same(&at) { l.stay(cx, at, &mut self.gone) } else { l.turn(cx, at, &mut self.gone) };
         }
         // The light of the pointer stays under the days.
         let below: Visual = match &self.hover {
             Some(f) => f.visual.cast()?,
             None => self.chrome.visual.cast()?,
         };
-        let mut new = Leaves::new(cx, &self.root, &below, at)?;
-        new.paint(cx)?;
-        new.choose(cx, &mut self.gone, false)?;
-        // As far as half of it; from right to left the later one is on the left.
-        let half = at.area.w * cx.scale * if cx.st.rtl { -0.5 } else { 0.5 };
-        match &self.leaves {
-            // Only something above it has become larger or smaller.
-            Some(old) if old.at.same(&at) => {
-                self.drop_part(&old.clip);
-                self.drop_part(&old.head);
-            }
-            Some(old) => {
-                let way = old.at.way(&at).unwrap_or(0.0);
-                new.come(cx, way * half, 0.0)?;
-                let end = Instant::now() + old.leave(cx, -way * half * 0.7)?;
-                for v in [&old.clip, &old.head] {
-                    self.gone.push((self.root.clone(), v.cast()?, end));
-                }
-            }
-            None if !self.still => new.come(cx, 0.0, 14.0 * cx.scale)?,
-            None => {}
+        let new = Leaves::new(cx, &self.root, &below, at)?;
+        if !self.still {
+            new.come(cx)?;
         }
         self.leaves = Some(new);
         Ok(())
@@ -1391,7 +1471,8 @@ impl Page {
             }
             now < *t
         });
-        self.gone.iter().map(|g| g.2).min()
+        let rolls = self.leaves.as_mut().and_then(|l| l.tick(now));
+        self.gone.iter().map(|g| g.2).chain(rolls).min()
     }
 }
 

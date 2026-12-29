@@ -231,11 +231,15 @@ impl Motion {
     pub fn strolled(&self) -> Duration {
         self.time(340.0)
     }
-    /// A leaf of the calendar turns, or a day is chosen in it.
-    pub fn turn(&self) -> Option<Spring> {
-        self.spring(15.0, 0.8)
+    /// The calendar rolls from one month to the next: some hundred pixels that somebody reads along with.
+    pub fn roll(&self) -> Option<Spring> {
+        self.spring(13.0, 1.0)
     }
-    /// Its weeks set out one after the other: how long the one that is `n` further down waits.
+    /// How long that can be seen.
+    pub fn rolls(&self) -> Duration {
+        self.time(900.0)
+    }
+    /// When it opens, its weeks come one after the other: how long the one that is `n` further down waits.
     pub fn turning(&self, n: usize) -> Duration {
         self.time(24.0 * n as f32)
     }
