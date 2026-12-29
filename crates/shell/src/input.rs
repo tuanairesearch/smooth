@@ -553,7 +553,7 @@ impl App {
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
                 self.after(Tick::Tip, rest);
             }
-        } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
+        } else if self.st.cfg.pill.by_pointing && self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
@@ -614,7 +614,7 @@ impl App {
                 return;
             }
         }
-        if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
+        if self.st.cfg.pill.by_pointing && matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
             return self.open_soft(What::Shot, mon, r);
         }
         if matches!(s.act, Act::Tray(_)) {
@@ -2220,7 +2220,7 @@ impl App {
                     Goal::Open(id) => Hint { does: Does::Copy, text: tr("Open with {}").replace("{}", &self.st.app_name(&id)) },
                 }));
                 let on_pill = load != Load::Other && matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
+                if on_pill && matches!(self.panel(), None | Some(What::Player)) && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
                         self.open_soft(What::Home, m, r);
@@ -2280,10 +2280,12 @@ impl App {
         }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
+            self.shelve();
         } else if !pictures.is_empty() {
             crate::jobs::bring(&self.link, pictures, text);
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
             self.keep(StashKind::Text(t));
+            self.shelve();
         }
         self.later(Tick::Unhover, 1200);
     }

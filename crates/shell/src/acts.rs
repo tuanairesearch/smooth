@@ -320,6 +320,19 @@ impl App {
                 self.set(|c| c.home.pinned ^= true);
             }
             Act::LiftPill => self.set(|c| c.pill.on_top ^= true),
+            Act::OpenShelf => {
+                self.st.tab = Tab::Stash;
+                let what = if self.st.cfg.home.stash { What::Home } else { What::Clips };
+                self.open(what, Some(at.monitor), None);
+            }
+            Act::OpenShot(id) => {
+                self.show_shot(id);
+                self.open_soft(What::Shot, at.monitor, at.from);
+            }
+            Act::Unshelve(which) => {
+                self.st.shelf.retain(|i| which.is_some_and(|w| w != *i));
+                self.dirty |= topic::PILL;
+            }
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {
                     // Do not wait for the player to answer.

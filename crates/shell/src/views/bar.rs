@@ -10,7 +10,7 @@ use smooth_core::config::{Ai, AtRest, Bar, Count, DateShows, Desks, Detail, Disk
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
-use smooth_core::stash::StashKind;
+use smooth_core::stash::{StashItem, StashKind};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::Cmd;
@@ -1215,16 +1215,60 @@ fn sung(ui: &mut Ui, st: &State, t: &smooth_platform::media::Track, r: Rect) {
     ui.out.verse = Some((high, line.into(), Ui::style(size, 600, ui.c.text, Align::Center)));
     ui.center(&below, rect(r.x, 24.0, r.w, 15.0), 11.0, 400, ui.c.dim);
 }
+/// How high what waits on the pill is there, and how much the button beside it takes.
+const SHELF_H: f32 = 30.0;
+const SHELF_KEY: f32 = 30.0;
+/// The newest thing that waits on the pill, and how wide it is. Not while the pill has something to say that is over in a moment.
+fn shelf_front<'a>(st: &'a State, what: &Pill) -> Option<(&'a StashItem, f32)> {
+    let rests = matches!(what, Pill::Idle | Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents);
+    let i = *st.shelved().first().filter(|_| rests)?;
+    let shape = i.picture.map_or(1.0, |p| p.w as f32 / p.h.max(1) as f32);
+    Some((i, (SHELF_H * shape).clamp(SHELF_H, 52.0).round()))
+}
+fn shelf_width(st: &State, what: &Pill) -> f32 {
+    shelf_front(st, what).map_or(0.0, |(_, w)| w + 4.0 + SHELF_KEY + 8.0)
+}
+/// It can be dragged from there, and beside it is what makes it go away: a screenshot is thrown away, while a file is only
+/// taken off the pill.
+fn shelf(f: &mut Flow, st: &State, what: &Pill) {
+    let Some((i, w)) = shelf_front(st, what) else { return };
+    let n = st.shelved().len();
+    f.add(w, |ui, r| {
+        let c = ui.c;
+        let r = r.center(w, SHELF_H);
+        let title = if i.shot() { tr("Screenshot").to_string() } else { super::clips::title(i) };
+        let s = ui.spot(r, &title, 9.0, if i.shot() { Act::OpenShot(i.id) } else { Act::OpenShelf });
+        s.alt = Act::Open(What::Menu(Menu::Stash(i.id)));
+        s.take = Some(i.id);
+        s.tip = Some(title);
+        super::clips::tile(ui, i, r, 9.0);
+        if n > 1 {
+            let b = rect(r.right() - 10.0, r.y - 5.0, 15.0, 15.0);
+            ui.p.circle(b.cx(), b.cy(), 7.5, c.accent);
+            ui.center(&n.min(99).to_string(), b, 9.5, 600, c.on_accent);
+        }
+    });
+    f.gap(4.0);
+    f.add(SHELF_KEY, |ui, r| {
+        let (glyph, label, act) = if matches!(i.kind, StashKind::Image(_)) { (g::DELETE, tr("Delete"), Act::StashDelete(i.id)) } else { (g::CLOSE, tr("Dismiss"), Act::Unshelve(Some(i.id))) };
+        ui.icon_button(r.center(28.0, 28.0), glyph, label, act).alt = Act::Unshelve(None);
+    });
+    f.gap(8.0);
+}
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
     let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint) {
         let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
-        says(&mut below, st, ctx, st.pill_below(ctx.monitor), 0.0);
+        let rests = st.pill_below(ctx.monitor);
+        let more = shelf_width(st, &rests);
+        says(&mut below, st, ctx, rests, 0.0);
+        below.x += more;
         below.x.ceil()
     } else {
         0.0
     };
-    says(f, st, ctx, now, wide);
+    says(f, st, ctx, now.clone(), wide);
+    shelf(f, st, &now);
 }
 /// What comes up only for a moment stays as `wide` as what was there, as far as it can, so that the neighbours keep their places.
 fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
@@ -1242,6 +1286,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 f.text(super::widgets::sky_name(w.sky), 12.5, 400, c.dim);
                 f.gap(18.0);
             }
+            // Only for the sake of what was dropped there.
+            (AtRest::Nothing, _) if !st.shelved().is_empty() => f.gap(8.0),
             _ => {
                 let words = resting(st);
                 let w = f.sh.measure(&words, 13.5, 600, None).0.ceil() + 1.0;
@@ -1313,7 +1359,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 return;
             };
             // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
-            let room = keys.width - COVER;
+            let width = keys.width - shelf_width(st, &Pill::Media);
+            let room = width - COVER;
             let left = room - 3.0 * KEY - 14.0;
             let step = if left >= 84.0 {
                 f.add(left, |ui, r| song(ui, st, t, r));
@@ -1342,7 +1389,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     }
                 });
             }
-            f.x = keys.width;
+            f.x = width;
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
@@ -1427,7 +1474,11 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 ui.text(title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
                 ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
             });
-            f.gap(20.0);
+            f.gap(8.0);
+            f.add(SHELF_KEY, |ui, r| {
+                ui.icon_button(r.center(28.0, 28.0), g::DELETE, tr("Delete"), Act::StashDelete(shot.id));
+            });
+            f.gap(10.0);
         }
         Pill::Code => {
             let Some(k) = &st.code else { return };

@@ -15,7 +15,7 @@ use smooth_core::jumps::Group;
 use smooth_core::lyrics::{self, Line};
 use smooth_core::release::{Release, Version};
 use smooth_core::start::{Folder, StartPins, Tile};
-use smooth_core::stash::{Sort, Stash};
+use smooth_core::stash::{Sort, Stash, StashItem};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::{Aside, Task};
 use smooth_core::usage::Plan;
@@ -332,6 +332,12 @@ pub enum Act {
     PinHome,
     /// Send the pill to the top of the screen, or call it back into the bar.
     LiftPill,
+    /// Look at what waits on the pill.
+    OpenShelf,
+    /// Look at a screenshot again that waits there.
+    OpenShot(u64),
+    /// It no longer waits there, but stays in the list. Without a number that goes for all.
+    Unshelve(Option<u64>),
     CopyCode,
     Day(Date),
     Forecast(usize),
@@ -732,6 +738,8 @@ pub struct State {
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
+    /// Screenshots and what was dropped on the bar. They wait on the pill until they are taken along or put away. The newest is last.
+    pub shelf: Vec<u64>,
     pub screen: ScreenTime,
     pub habits: Habits,
     pub accounts: Vec<Plan>,
@@ -935,6 +943,7 @@ impl State {
             own: vec![],
             todos: vec![],
             stash: Default::default(),
+            shelf: vec![],
             screen: Default::default(),
             habits: Default::default(),
             accounts: vec![],
@@ -1403,7 +1412,14 @@ impl State {
     }
     /// Whether the pill stays off the bar, as it has nothing to say.
     pub fn pill_away(&self, monitor: isize) -> bool {
-        self.cfg.pill.at_rest == AtRest::Nothing && self.pill(monitor) == Pill::Idle
+        self.cfg.pill.at_rest == AtRest::Nothing && self.pill(monitor) == Pill::Idle && self.shelved().is_empty()
+    }
+    /// What waits on the pill, the newest first. What is gone from the list is gone from there. An upright bar has no room for it.
+    pub fn shelved(&self) -> Vec<&StashItem> {
+        if self.cfg.bar.edge.upright() {
+            return vec![];
+        }
+        self.shelf.iter().rev().filter_map(|id| self.stash.get(*id)).collect()
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {
@@ -1787,6 +1803,43 @@ pub mod tests {
         assert_eq!(st.pill(0), Pill::Media);
         st.track = None;
         assert!(matches!(st.pill(0), Pill::Next(..)));
+    }
+    #[test]
+    fn what_was_dropped_waits_on_the_pill() {
+        use smooth_core::config::Edge;
+        use smooth_core::stash::StashKind;
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = crate::ui::Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let wide = |st: &State| crate::views::bar::size(st, &sh, ctx, Island::Pill).0;
+        st.track = Some(track("player", true));
+        let song = wide(&st);
+        for name in ["a.txt", "b.txt"] {
+            st.stash.push(StashKind::Files(vec![name.into()]), 0, None);
+            st.shelf.push(st.stash.items[0].id);
+        }
+        let more = wide(&st);
+        assert!(more > song + 60.0 && st.shelved()[0].id == st.shelf[1], "the newest is in front");
+        // The keys for the music do not push it aside.
+        st.keys = Some(Keys { monitor: 0, width: more, hold: false });
+        assert_eq!(wide(&st), more);
+        st.keys = None;
+        // Nor does the volume make the pill twitch.
+        st.volume_until = Some(Instant::now() + Duration::from_secs(60));
+        assert_eq!(wide(&st), more);
+        st.volume_until = None;
+        // It keeps a pill that would not be there otherwise.
+        st.track = None;
+        st.cfg.pill.at_rest = AtRest::Nothing;
+        assert!(!st.pill_away(0));
+        st.cfg.bar.edge = Edge::Left;
+        assert!(st.shelved().is_empty());
+        st.cfg.bar.edge = Edge::Bottom;
+        // What is deleted from the list is gone from there too.
+        for id in st.shelf.clone() {
+            st.stash.remove(id);
+        }
+        assert!(st.shelved().is_empty() && st.pill_away(0));
     }
     #[test]
     fn silent_music_gives_way_to_what_was_chosen() {

@@ -101,7 +101,9 @@ impl App {
         // Its editor copies after every stroke. Only the last version is worth keeping.
         let front = wins::foreground();
         let editing = shot && self.st.wins.iter().any(|w| w.hwnd == front && is_shot(&w.exe, None));
+        let mut waited = false;
         if let Some(old) = self.sketch.take().filter(|_| editing) {
+            waited = self.st.shelf.contains(&old);
             if self.st.stash.items.first().is_some_and(|i| i.id == old && !i.pinned && i.kind != c.kind) {
                 let gone = self.st.stash.remove(old);
                 self.forget_pictures(gone);
@@ -109,6 +111,10 @@ impl App {
         }
         self.keep_as(c.kind, c.picture);
         let Some(id) = self.st.stash.items.first().map(|i| i.id) else { return };
+        if waited {
+            // On the pill it takes the place of the one before.
+            self.shelve();
+        }
         if editing {
             self.sketch = Some(id);
         } else if let Some(p) = c.small.filter(|_| shot) {
@@ -120,11 +126,26 @@ impl App {
         if all.is_empty() {
             if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
                 self.keep(StashKind::Text(t));
+                self.shelve();
             }
         }
         for c in all {
             self.keep_as(c.kind, c.picture);
+            self.shelve();
         }
+    }
+    /// Bring back what the pill shows of a screenshot, for as long as somebody is busy with it.
+    pub fn show_shot(&mut self, id: u64) {
+        self.stop_flight();
+        self.st.shot = Some(Shot { id, until: Instant::now() + LINGER, away: false });
+        self.dirty |= topic::PILL | topic::NOTES;
+    }
+    /// What has just come into the list waits on the pill until it is taken along or put away.
+    pub fn shelve(&mut self) {
+        let Some(id) = self.st.stash.items.first().map(|i| i.id) else { return };
+        self.st.shelf.retain(|i| *i != id);
+        self.st.shelf.push(id);
+        self.dirty |= topic::PILL;
     }
     /// A download is complete: offer it, to be opened or dragged away.
     pub fn downloaded(&mut self, d: smooth_platform::downloads::Download) {
@@ -405,6 +426,8 @@ impl App {
         let away = !self.motion.flight().is_zero();
         let until = now + Duration::from_secs(self.st.cfg.alerts.seconds as u64) + self.motion.flight();
         self.st.shot = Some(Shot { id, until, away });
+        // A few seconds are not enough to do something with it.
+        self.shelve();
         self.flight = away.then(|| Flight { picture: b, at: self.pointer(), width: 230.0, fresh: true });
         self.dirty |= topic::PILL | topic::NOTES;
     }
@@ -564,6 +587,10 @@ impl App {
     pub fn taken(&mut self, yes: bool) {
         let Some(t) = self.taking.take() else { return };
         self.cancel(Tick::Level);
+        if yes {
+            self.st.shelf.retain(|i| *i != t.id);
+            self.dirty |= topic::PILL;
+        }
         let shot = self.st.shot.filter(|s| s.id == t.id);
         // A screenshot nobody wanted returns to the pill.
         let back = t.face.filter(|_| shot.is_some() && !yes && !self.motion.flight().is_zero());
