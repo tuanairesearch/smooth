@@ -29,8 +29,9 @@ fn tabs(st: &State) -> Vec<Tab> {
 fn has_calendar(st: &State) -> bool {
     st.cfg.home.calendar && !st.cfg.status.calendar
 }
+/// While nobody has said that there are none.
 fn has_lyrics(st: &State) -> bool {
-    st.cfg.pill.lyrics && st.music().is_some()
+    st.cfg.pill.lyrics && st.music().is_some() && st.lyrics.as_ref().is_none_or(|l| !l.is_empty())
 }
 /// The tab on show; the chosen one may have been switched off.
 fn tab(st: &State) -> Option<Tab> {

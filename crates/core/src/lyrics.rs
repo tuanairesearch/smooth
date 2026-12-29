@@ -49,6 +49,10 @@ fn words(line: &str) -> String {
     out.push_str(rest);
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
+/// Whether a file says when each word is sung. Those are made for karaoke, for songs that the players themselves have no words of.
+fn by_word(lrc: &str) -> bool {
+    lrc.split('<').skip(1).any(|r| r.split_once('>').is_some_and(|(t, _)| time(t).is_some()))
+}
 /// Lines like `[01:02.50] words`, with several times in front if they are sung again.
 pub fn parse(lrc: &str) -> Vec<Line> {
     let (mut out, mut offset) = (vec![], 0.0);
@@ -109,11 +113,11 @@ pub fn address(title: &str, artist: &str, duration: f64) -> Option<String> {
     let (artist, title) = title.split_once(" - ").filter(|(a, _)| name(a) == name(artist)).unwrap_or((artist, title));
     Some(format!("https://lrclib.net/api/search?track_name={}&artist_name={}", encode(&plain(title)), encode(artist.trim())))
 }
-/// The recordings in an answer that say when each line is sung.
+/// The recordings in an answer that say when each line is sung. Not those for karaoke: then there are no words.
 pub fn songs(json: &str) -> Vec<Song> {
     let v: Value = serde_json::from_str(json).unwrap_or_default();
     let song = |x: &Value| {
-        let lines = parse(x["syncedLyrics"].as_str()?);
+        let lines = parse(x["syncedLyrics"].as_str().filter(|l| !by_word(l))?);
         (lines.len() > 1).then_some(Song { duration: x["duration"].as_f64()?, lines: lines.into() })
     };
     v.as_array().into_iter().flatten().filter_map(song).collect()
@@ -187,5 +191,8 @@ mod tests {
         assert_eq!(s.len(), 2);
         assert_eq!([199.0, 202.9, 210.0, 0.0].map(|d| pick(&s, d).map(|s| s.lines[0].text.as_str())), [Some("a"), Some("c"), None, None]);
         assert!(songs("<html>").is_empty());
+        // One for karaoke is left out, but not another one of the same song.
+        let s = songs(r#"[{"duration":200.0,"syncedLyrics":"[00:01.00]{agent:v1}<00:01.00>a\n[00:02.00]<00:02.00>b"},{"duration":200.0,"syncedLyrics":"[00:01.00]I <3 you\n[00:02.00]d"}]"#);
+        assert_eq!(s.iter().map(|s| s.lines[0].text.as_str()).collect::<Vec<_>>(), ["I <3 you"]);
     }
 }
