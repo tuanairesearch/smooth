@@ -263,7 +263,11 @@ pub fn month(ui: &mut Ui) {
     let head = a.cut_top(CLOCK);
     a.cut_top(12.0);
     ui.text(&st.clock(minutes(st.now)), rect(head.x, head.y, head.w, 48.0), 40.0, 600, c.text);
-    ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 50.0, head.w, 20.0), 13.5, 400, c.dim);
+    let mut date = capital(&st.long_date(st.today()));
+    if let Some(d) = st.second(st.today()) {
+        date += &format!(" · {}", d.full);
+    }
+    ui.text(&date, rect(head.x, head.y + 50.0, head.w, 20.0), 13.5, 400, c.dim);
     calendar(ui, a, month_events(ui.st, ui.ctx).0, Some(WEEKS));
 }
 
