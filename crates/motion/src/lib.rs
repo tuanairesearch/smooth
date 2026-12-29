@@ -231,6 +231,14 @@ impl Motion {
     pub fn strolled(&self) -> Duration {
         self.time(340.0)
     }
+    /// A leaf of the calendar turns, or a day is chosen in it.
+    pub fn turn(&self) -> Option<Spring> {
+        self.spring(15.0, 0.8)
+    }
+    /// Its weeks set out one after the other: how long the one that is `n` further down waits.
+    pub fn turning(&self, n: usize) -> Duration {
+        self.time(24.0 * n as f32)
+    }
     /// When the wave that starts at the pointer gets `far` away from it.
     pub fn wave(&self, far: f32) -> Duration {
         self.time((far / 8.0).clamp(0.0, 120.0))

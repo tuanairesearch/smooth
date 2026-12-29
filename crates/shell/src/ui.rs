@@ -240,6 +240,8 @@ pub struct Out {
     pub day: Option<(Rect, f32)>,
     /// Where the wheel turns the leaves of the calendar.
     pub leaves: Option<Rect>,
+    /// The one on show. It is painted apart, so that it can turn.
+    pub leaf: Option<crate::views::home::Leaf>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
@@ -266,6 +268,9 @@ impl Out {
         self.pin_cells.iter_mut().chain(&mut self.leaves).chain(&mut self.caret).chain(&mut self.centre).for_each(flip);
         self.body.iter_mut().chain(&mut self.day).chain(&mut self.ring).for_each(|b| flip(&mut b.0));
         self.wave.iter_mut().for_each(|w| flip(&mut w.0));
+        if let Some(l) = &mut self.leaf {
+            [&mut l.area, &mut l.title].into_iter().chain(&mut l.chosen).for_each(flip);
+        }
         self.marquee.iter_mut().chain(&mut self.verse).for_each(|t| flip(&mut t.0));
     }
 }

@@ -3,6 +3,7 @@
 use crate::state::{Act, Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
+use crate::views::home::Leaf;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
 use smooth_compose::play;
@@ -246,6 +247,12 @@ impl Body {
         }
         Ok(())
     }
+    /// Come up into its place.
+    fn rise(&self, cx: &Cx, after: Duration) -> Result<()> {
+        let (y, on) = (px(self.area, cx.scale).y, cx.motion.turn());
+        fade(&self.clip, Some(0.0), 1.0, cx.motion.content_in(), after)?;
+        go(&self.clip, h!("Offset.Y"), on.map(|_| y + 12.0 * cx.scale), y, on, after)
+    }
     /// Keep in the middle what belongs there. A list that has only just come begins with it.
     fn middle(&mut self, cx: &Cx, w: &What) -> Result<()> {
         let before = std::mem::replace(&mut self.centre, self.out.centre);
@@ -397,6 +404,161 @@ impl Body {
     }
 }
 
+/// How far beside the days they can still be seen while they turn: to the edge of the panel.
+const BESIDE: f32 = 18.0;
+/// And above and below, for the mark when it goes a little too far.
+const OVER: f32 = 6.0;
+/// The days of the calendar. A leaf comes in from the side it turns to, one week after the other, and the mark of the
+/// chosen day glides over it.
+struct Leaves {
+    at: Leaf,
+    /// Cuts off what is beside the panel.
+    clip: ContainerVisual,
+    rows: Vec<Layer>,
+    /// The mark and the day on it.
+    stamp: ContainerVisual,
+    mark: Frame,
+    day: Option<(Date, Layer)>,
+    head: ContainerVisual,
+    title: Layer,
+}
+impl Leaves {
+    /// `below`: what it goes right above.
+    fn new(cx: &Cx, root: &ContainerVisual, below: &Visual, at: Leaf) -> Result<Leaves> {
+        let (c, k) = (&cx.gfx.compositor, cx.scale);
+        let (a, t, beside, over) = (px(at.area, k), px(at.title, k), (BESIDE * k).round(), (OVER * k).round());
+        let clip = c.CreateContainerVisual()?;
+        clip.SetOffset(Vector3 { X: a.x - beside, Y: a.y - over, Z: 0.0 })?;
+        clip.SetSize(Vector2 { X: a.w + 2.0 * beside, Y: a.h + 2.0 * over })?;
+        clip.SetClip(&c.CreateInsetClip()?)?;
+        let host = c.CreateContainerVisual()?;
+        host.SetOffset(Vector3 { X: beside, Y: over, Z: 0.0 })?;
+        clip.Children()?.InsertAtTop(&host)?;
+        let rows = (0..at.weeks)
+            .map(|i| {
+                let l = cx.gfx.layer()?;
+                glide(&l.visual, 0.0, Self::top(&at, i, k), None)?;
+                host.Children()?.InsertAtTop(&l.visual)?;
+                Ok(l)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let stamp = c.CreateContainerVisual()?;
+        let mark = Frame::new(cx.gfx, (a.w + 2.0 * over, a.h + 2.0 * over), 0.0, cx.st.pal.accent)?;
+        mark.visual.SetOffset(Vector3 { X: -over, Y: -over, Z: 0.0 })?;
+        stamp.Children()?.InsertAtTop(&mark.visual)?;
+        host.Children()?.InsertAtTop(&stamp)?;
+        let head = c.CreateContainerVisual()?;
+        head.SetOffset(Vector3 { X: t.x, Y: t.y, Z: 0.0 })?;
+        let title = cx.gfx.layer()?;
+        head.Children()?.InsertAtTop(&title.visual)?;
+        for v in [&clip, &head] {
+            root.Children()?.InsertAbove(v, below)?;
+        }
+        Ok(Leaves { at, clip, rows, stamp, mark, day: None, head, title })
+    }
+    /// Where a week begins, in pixels. It must be a whole one, as everywhere.
+    fn top(at: &Leaf, week: usize, k: f32) -> f32 {
+        px(at.row(week).offset(at.area.x, at.area.y), k).y - px(at.area, k).y
+    }
+    fn paint(&self, cx: &Cx) -> Result<()> {
+        let at = &self.at;
+        let draw = |l: &Layer, w: f32, h: f32, view: &dyn Fn(&mut Ui)| {
+            l.paint(w, h, cx.scale, |p| {
+                let mut ui = Ui::new(p, cx.st, cx.ctx);
+                view(&mut ui);
+                ui.done();
+            })
+        };
+        for (i, l) in self.rows.iter().enumerate() {
+            let r = at.row(i);
+            draw(l, r.w, r.h, &|ui| views::home::leaf_week(ui, at, i))?;
+        }
+        draw(&self.title, at.title.w, at.title.h, &|ui| views::home::leaf_title(ui, at))?;
+        // The buttons beside it come and go.
+        let t = px(at.title, cx.scale);
+        self.head.SetOffset(Vector3 { X: t.x, Y: t.y, Z: 0.0 })
+    }
+    /// Mark the chosen day. `gone`: where to leave what the mark was on until now.
+    fn choose(&mut self, cx: &Cx, gone: &mut Vec<(ContainerVisual, Visual, Instant)>, glides: bool) -> Result<()> {
+        let k = cx.scale;
+        let a = px(self.at.area, k);
+        let out = cx.motion.content_out();
+        let day = cx.st.day;
+        let moves = self.day.as_ref().is_some_and(|d| d.0 != day);
+        if let Some((_, old)) = self.day.take_if(|_| moves || self.at.chosen.is_none()) {
+            fade(&old.visual, None, 0.0, out, Duration::ZERO)?;
+            gone.push((self.stamp.clone(), old.visual.cast()?, Instant::now() + out));
+        }
+        let Some(cell) = self.at.chosen else { return self.mark.hide(out) };
+        let q = px(cell.center(views::home::DAY, views::home::DAY), k).offset(-a.x, -a.y);
+        self.mark.color(cx.gfx, cx.st.pal.accent)?;
+        let over = (OVER * k).round();
+        self.mark.go(q.offset(over, over), 12.0 * k, cx.motion.turn().filter(|_| glides), Duration::ZERO)?;
+        if self.day.is_none() {
+            let l = cx.gfx.layer()?;
+            let r = px(cell, k).offset(-a.x, -a.y);
+            glide(&l.visual, r.x, r.y, None)?;
+            self.stamp.Children()?.InsertAtTop(&l.visual)?;
+            if glides {
+                // Not before the mark is there: on it the day is written in another colour.
+                fade(&l.visual, Some(0.0), 1.0, cx.motion.content_in(), out)?;
+            }
+            self.day = Some((day, l));
+        }
+        let Some((_, l)) = &self.day else { return Ok(()) };
+        l.paint(cell.w, cell.h, k, |p| {
+            let mut ui = Ui::new(p, cx.st, cx.ctx);
+            views::home::leaf_day(&mut ui);
+            ui.done();
+        })
+    }
+    /// Come in from `dx`, `dy` pixels away, and then the mark is put on the day.
+    fn come(&self, cx: &Cx, dx: f32, dy: f32) -> Result<()> {
+        let (m, on) = (cx.motion, cx.motion.turn());
+        let time = m.content_in().mul_f32(1.4);
+        for (i, l) in self.rows.iter().enumerate() {
+            let after = m.turning(i);
+            fade(&l.visual, Some(0.0), 1.0, time, after)?;
+            if dx != 0.0 {
+                go(&l.visual, h!("Offset.X"), on.map(|_| dx), 0.0, on, after)?;
+            }
+            if dy != 0.0 {
+                let y = Self::top(&self.at, i, cx.scale);
+                go(&l.visual, h!("Offset.Y"), on.map(|_| y + dy), y, on, after)?;
+            }
+        }
+        if dx != 0.0 {
+            fade(&self.title.visual, Some(0.0), 1.0, time, Duration::ZERO)?;
+            go(&self.title.visual, h!("Offset.X"), on.map(|_| dx.signum() * 26.0 * cx.scale), 0.0, on, Duration::ZERO)?;
+        }
+        let Some(cell) = self.at.chosen else { return Ok(()) };
+        let c = cell.offset(-self.at.area.x, -self.at.area.y).center_point();
+        self.stamp.SetCenterPoint(Vector3 { X: c.0 * cx.scale, Y: c.1 * cx.scale, Z: 0.0 })?;
+        let after = m.turning(self.rows.len()) + m.content_out();
+        fade(&self.stamp, Some(0.0), 1.0, m.content_in(), after)?;
+        scale(&self.stamp, m.bounce().map(|_| 0.6), 1.0, m.bounce(), after)
+    }
+    /// Make room for the next one. Returns how long it can still be seen.
+    fn leave(&self, cx: &Cx, dx: f32) -> Result<Duration> {
+        let m = cx.motion;
+        let time = m.content_in();
+        for (i, l) in self.rows.iter().enumerate() {
+            let after = m.turning(i).mul_f32(0.5);
+            fade(&l.visual, None, 0.0, time, after)?;
+            if dx != 0.0 {
+                go(&l.visual, h!("Offset.X"), None, dx, m.retreat(), after)?;
+            }
+        }
+        for v in [self.stamp.cast::<Visual>()?, self.title.visual.cast()?] {
+            fade(&v, None, 0.0, m.content_out(), Duration::ZERO)?;
+        }
+        if dx != 0.0 {
+            go(&self.title.visual, h!("Offset.X"), None, dx.signum() * 26.0 * cx.scale, m.retreat(), Duration::ZERO)?;
+        }
+        Ok(time + m.turning(self.rows.len()).mul_f32(0.5))
+    }
+}
+
 /// A sprite on screen. A picture has two parts: the outer one glides to its place and grows under
 /// the pointer, the picture inside gives way and hops.
 struct Live {
@@ -463,6 +625,9 @@ pub struct Page {
     body: Option<Body>,
     /// The list of the day, which scrolls apart from the other one.
     day: Option<Body>,
+    leaves: Option<Leaves>,
+    /// It only takes the place of the same page, so nothing is to come in.
+    still: bool,
     hover: Option<Frame>,
     ring: Option<Frame>,
     focus: Option<Frame>,
@@ -499,6 +664,8 @@ impl Page {
             size: Rect::default(),
             body: None,
             day: None,
+            leaves: None,
+            still: false,
             hover: None,
             ring: None,
             focus: None,
@@ -533,7 +700,7 @@ impl Page {
     fn lay(&mut self, cx: &Cx, w: &What, was: Option<Body>, room: Option<(Rect, f32)>, day: Option<Date>, swap: bool) -> Result<Option<Body>> {
         let Some((area, total)) = room else {
             match was {
-                Some(b) if swap => self.retire(cx, b)?,
+                Some(b) if swap || b.day.is_some() => self.retire(cx, b)?,
                 Some(b) => self.drop_part(&b.clip),
                 None => {}
             }
@@ -550,8 +717,12 @@ impl Page {
                         self.retire(cx, old)?;
                     }
                 } else if let Some(old) = was {
-                    self.drop_part(&old.clip);
                     b.scroll = if old.day == day { old.scroll.clamp(0.0, b.limit()) } else { 0.0 };
+                    if old.day == day {
+                        self.drop_part(&old.clip);
+                    } else {
+                        self.retire(cx, old)?;
+                    }
                     glide(&b.scroller, 0.0, -(b.scroll * cx.scale).round(), None)?;
                 }
                 // It must be in its place before it is seen for the first time.
@@ -606,12 +777,68 @@ impl Page {
         self.sprites(cx)?;
         let (body, day) = (self.body.take(), self.day.take());
         self.body = self.lay(cx, w, body, self.out.body, None, swap)?;
+        let listed = day.as_ref().map(|b| b.day);
         self.day = self.lay(cx, w, day, self.out.day, Some(cx.st.day), false)?;
+        if let Some(b) = self.day.as_ref().filter(|b| listed != Some(b.day)) {
+            match &self.leaves {
+                Some(_) => b.rise(cx, cx.motion.content_out())?,
+                // It comes last, below the days.
+                None if !self.still => b.rise(cx, cx.motion.turning(self.out.leaf.map_or(0, |l| l.weeks)))?,
+                None => {}
+            }
+        }
+        self.leaf(cx)?;
+        self.still = false;
         if swap {
             // Places have new numbers: no frame may stay on the place it had.
             self.hover(cx, None)?;
             self.focus(cx, w, None)?;
         }
+        Ok(())
+    }
+
+    /// Show the leaf of the calendar that is asked for.
+    fn leaf(&mut self, cx: &Cx) -> Result<()> {
+        let Some(at) = self.out.leaf else {
+            if let Some(l) = self.leaves.take() {
+                self.drop_part(&l.clip);
+                self.drop_part(&l.head);
+            }
+            return Ok(());
+        };
+        if let Some(l) = self.leaves.as_mut().filter(|l| l.at.same(&at) && l.at.area == at.area) {
+            l.at = at;
+            l.paint(cx)?;
+            return l.choose(cx, &mut self.gone, true);
+        }
+        // The light of the pointer stays under the days.
+        let below: Visual = match &self.hover {
+            Some(f) => f.visual.cast()?,
+            None => self.chrome.visual.cast()?,
+        };
+        let mut new = Leaves::new(cx, &self.root, &below, at)?;
+        new.paint(cx)?;
+        new.choose(cx, &mut self.gone, false)?;
+        // As far as half of it; from right to left the later one is on the left.
+        let half = at.area.w * cx.scale * if cx.st.rtl { -0.5 } else { 0.5 };
+        match &self.leaves {
+            // Only something above it has become larger or smaller.
+            Some(old) if old.at.same(&at) => {
+                self.drop_part(&old.clip);
+                self.drop_part(&old.head);
+            }
+            Some(old) => {
+                let way = old.at.way(&at).unwrap_or(0.0);
+                new.come(cx, way * half, 0.0)?;
+                let end = Instant::now() + old.leave(cx, -way * half * 0.7)?;
+                for v in [&old.clip, &old.head] {
+                    self.gone.push((self.root.clone(), v.cast()?, end));
+                }
+            }
+            None if !self.still => new.come(cx, 0.0, 14.0 * cx.scale)?,
+            None => {}
+        }
+        self.leaves = Some(new);
         Ok(())
     }
 
@@ -1284,6 +1511,7 @@ impl Surface {
             p.remove(&self.glass);
         }
         let mut next = Page::new(cx, &self.glass)?;
+        next.still = true;
         next.paint(cx, &self.glass, &self.what, self.rect, false).inspect_err(|_| next.remove(&self.glass))?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
             b.resume(cx, &self.what, old.scroll).inspect_err(|_| next.remove(&self.glass))?;

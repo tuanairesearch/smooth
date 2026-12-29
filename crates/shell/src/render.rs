@@ -724,6 +724,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                         p.inner(rect(a.x, a.y, a.w, h), |p| views::body(&mut Ui::new(p, &st, ctx), &what));
                         p.unclip();
                     }
+                    leaf(p, &st, ctx, &out);
                     if let Some((a, h)) = out.day {
                         p.clip(a);
                         p.inner(rect(a.x, a.y, a.w, h), |p| views::day(&mut Ui::new(p, &st, ctx)));
@@ -848,6 +849,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
             });
             p.unclip();
         }
+        leaf(p, st, ctx, &out);
         if let Some((r, h)) = out.day {
             p.clip(r);
             p.inner(rect(r.x, r.y, r.w, h), |p| views::day(&mut Ui::new(p, st, ctx)));
@@ -855,6 +857,19 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
         }
     });
     out
+}
+/// The days of the calendar, which have layers of their own on the screen.
+fn leaf(p: &mut Painter, st: &State, ctx: Ctx, out: &Out) {
+    use views::home::{leaf_day, leaf_title, leaf_week, DAY};
+    let Some(l) = out.leaf else { return };
+    p.inner(l.title, |p| leaf_title(&mut Ui::new(p, st, ctx), &l));
+    for i in 0..l.weeks {
+        p.inner(l.row(i).offset(l.area.x, l.area.y), |p| leaf_week(&mut Ui::new(p, st, ctx), &l, i));
+    }
+    if let Some(r) = l.chosen {
+        p.fill(r.center(DAY, DAY), 12.0, st.pal.accent);
+        p.inner(r, |p| leaf_day(&mut Ui::new(p, st, ctx)));
+    }
 }
 /// Where that would be opened from: its island, or one of the apps.
 fn source(st: &State, sh: &Shared, mut ctx: Ctx, w: &What) -> Rect {

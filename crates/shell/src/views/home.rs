@@ -4,7 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
 use smooth_core::color::Color;
-use smooth_core::date::{countdown, minutes, part, Part};
+use smooth_core::date::{countdown, minutes, part, Date, Part};
 use smooth_core::i18n::{capital, pair, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
@@ -73,7 +73,7 @@ impl Parts {
             y += if tabs(st).len() > 1 { 36.0 + 10.0 } else { 0.0 } + list + 10.0;
         }
         if has_calendar(st) {
-            y += 34.0 + 22.0 + weeks as f32 * 40.0 + 8.0 + self.events as f32 * EVENT + 8.0 + 40.0 + PAD - 4.0;
+            y += 34.0 + 22.0 + weeks as f32 * WEEK + 8.0 + self.events as f32 * EVENT + 8.0 + 40.0 + PAD - 4.0;
         }
         y
     }
@@ -637,12 +637,112 @@ pub fn body(ui: &mut Ui) {
     }
 }
 
+/// How high a week is, and how large what lies under a day.
+const WEEK: f32 = 40.0;
+pub const DAY: f32 = 36.0;
+
+/// The days on show in the calendar. They are painted apart from the rest: the weeks, the title, and the chosen day on its mark.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Leaf {
+    pub area: Rect,
+    pub title: Rect,
+    pub first: Date,
+    pub weeks: usize,
+    whole: bool,
+    /// A press on the title shows the whole month, or only a week.
+    folds: bool,
+    /// The cell of the chosen day.
+    pub chosen: Option<Rect>,
+}
+impl Leaf {
+    /// Whether these are the same days, whichever is chosen and wherever they are.
+    pub fn same(&self, o: &Leaf) -> bool {
+        (self.first, self.weeks, self.whole) == (o.first, o.weeks, o.whole)
+    }
+    /// Which way it turns to get to the other one: 1 to what is later, -1 back. `None`: that one shows more or fewer weeks.
+    pub fn way(&self, o: &Leaf) -> Option<f32> {
+        (self.whole == o.whole && self.first != o.first).then_some(if o.first > self.first { 1.0 } else { -1.0 })
+    }
+    /// The row of a week, counted from the corner of the area.
+    pub fn row(&self, week: usize) -> Rect {
+        rect(0.0, week as f32 * WEEK, self.area.w, WEEK)
+    }
+    fn cells(&self, week: usize) -> Vec<Rect> {
+        self.row(week).inset(0.0, 1.0).columns(7, 4.0)
+    }
+    fn date(&self, week: usize, i: usize) -> Date {
+        self.first.add((week * 7 + i) as i64)
+    }
+}
+fn title_width(ui: &Ui) -> f32 {
+    ui.p.measure(&ui.st.month_year(ui.st.day), 14.0, 600) + 34.0
+}
+/// What a leaf is called.
+pub fn leaf_title(ui: &mut Ui, leaf: &Leaf) {
+    let (st, c) = (ui.st, ui.c);
+    let mut head = ui.p.area();
+    let mut t = head.cut_left(title_width(ui));
+    if leaf.folds {
+        ui.p.icon(if st.month { g::UP } else { g::DOWN }, t.cut_right(20.0), 10.0, c.dim);
+        head.cut_left(8.0);
+    }
+    ui.text(&st.month_year(st.day), t, 14.0, 600, c.text);
+    // What the chosen day is called in the second calendar, if that fits.
+    if let Some(d) = st.second(st.day).filter(|d| ui.p.measure(&d.full, 12.0, 400) <= head.w) {
+        ui.text(&d.full, head, 12.0, 400, c.faint);
+    }
+}
+/// The days of a week, as they are when none of them is chosen.
+pub fn leaf_week(ui: &mut Ui, leaf: &Leaf, week: usize) {
+    let (st, c) = (ui.st, ui.c);
+    let (from, len) = st.month_of(st.day);
+    let up = leaf.row(week).y;
+    for (i, r) in leaf.cells(week).into_iter().enumerate() {
+        let (d, r) = (leaf.date(week, i), r.offset(0.0, -up));
+        if d == st.today() {
+            ui.p.stroke(r.center(DAY, DAY), 12.0, 1.5, c.accent);
+        }
+        let out = leaf.whole && !(0..len).contains(&(d.days() - from.days()));
+        a_day(ui, r, d, if out { c.faint } else { c.text }, false);
+    }
+}
+/// The chosen day, for above its mark.
+pub fn leaf_day(ui: &mut Ui) {
+    a_day(ui, ui.p.area(), ui.st.day, ui.c.on_accent, true);
+}
+fn a_day(ui: &mut Ui, r: Rect, d: Date, col: Color, on: bool) {
+    let (st, c) = (ui.st, ui.c);
+    let q = r.center(DAY, DAY);
+    let mut number = rect(q.x, q.y - 1.0, q.w, q.h - 4.0);
+    let mut dots = q.bottom() - 6.5;
+    // The day of the second calendar goes between the two, so that the month needs no more room.
+    if let Some(o) = st.second(d) {
+        number.y -= 4.5;
+        dots += 2.5;
+        let color = if on || col == c.faint {
+            col
+        } else if o.marked(st.cfg.general.second_calendar) {
+            c.accent
+        } else {
+            c.dim
+        };
+        // The first of a month says which one it is.
+        let short = if o.first() && ui.p.measure(&o.title, 9.0, 400) <= r.w { &o.title } else { &o.number };
+        ui.center(short, rect(r.x, q.y + 18.0, r.w, 12.0), 9.0, 400, color);
+    }
+    ui.center(&st.day_number(d), number, 13.5, 600, col);
+    let n = st.count(d, 3);
+    for k in 0..n {
+        ui.p.circle(q.cx() + (k as f32 - (n as f32 - 1.0) / 2.0) * 5.0, dots, 1.7, if on { c.on_accent } else { c.accent });
+    }
+}
+
 /// `fixed`: so many weeks of the whole month, whatever is chosen for the panel of the pill.
 fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
     let (st, c) = (ui.st, ui.c);
     let (whole, weeks) = (fixed.is_some() || st.month, fixed.unwrap_or_else(|| weeks(st)));
     let today = st.today();
-    ui.out.leaves = Some(rect(a.x, a.y, a.w, 34.0 + 22.0 + weeks as f32 * 40.0));
+    ui.out.leaves = Some(rect(a.x, a.y, a.w, 34.0 + 22.0 + weeks as f32 * WEEK));
     let mut head = a.cut_top(34.0);
     let step = |n: i64| Act::Day(st.leaf(n, whole));
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
@@ -650,72 +750,32 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
     if st.day != today {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
-    let title = st.month_year(st.day);
-    let w = ui.p.measure(&title, 14.0, 600) + 34.0;
-    let mut t = head.cut_left(w);
     if fixed.is_none() {
+        let mut t = head;
+        let t = t.cut_left(title_width(ui));
         ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
-        ui.p.icon(if st.month { g::UP } else { g::DOWN }, t.cut_right(20.0), 10.0, c.dim);
-        head.cut_left(8.0);
-    }
-    ui.text(&title, t, 14.0, 600, c.text);
-    // What the chosen day is called in the second calendar, if that fits.
-    if let Some(d) = st.second(st.day).filter(|d| ui.p.measure(&d.full, 12.0, 400) <= head.w) {
-        ui.text(&d.full, head, 12.0, 400, c.faint);
     }
 
-    let (from, len) = st.month_of(st.day);
+    let from = st.month_of(st.day).0;
     let first = if whole { from } else { st.day }.week_start(st.first_day());
     let names = a.cut_top(22.0).columns(7, 4.0);
     for (i, r) in names.into_iter().enumerate() {
         ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
     }
+    let area = a.cut_top(weeks as f32 * WEEK);
+    let mut leaf = Leaf { area, title: head, first, weeks, whole, folds: fixed.is_none(), chosen: None };
     for week in 0..weeks {
-        for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
-            let d = first.add((week * 7 + i) as i64);
-            let on = d == st.day;
-            let q = r.center(36.0, 36.0);
-            if on {
-                ui.p.fill(q, 12.0, c.accent);
-            } else if d == today {
-                ui.p.stroke(q, 12.0, 1.5, c.accent);
+        for (i, r) in leaf.cells(week).into_iter().enumerate() {
+            let (d, r) = (leaf.date(week, i), r.offset(area.x, area.y));
+            if d == st.day {
+                leaf.chosen = Some(r);
             }
-            let col = if on {
-                c.on_accent
-            } else if whole && !(0..len).contains(&(d.days() - from.days())) {
-                c.faint
-            } else {
-                c.text
-            };
-            let mut number = rect(q.x, q.y - 1.0, q.w, q.h - 4.0);
-            let mut dots = q.bottom() - 6.5;
-            let mut detail = String::new();
-            // The day of the second calendar goes between the two, so that the month needs no more room.
-            if let Some(o) = st.second(d) {
-                number.y -= 4.5;
-                dots += 2.5;
-                let color = if on || col == c.faint {
-                    col
-                } else if o.marked(st.cfg.general.second_calendar) {
-                    c.accent
-                } else {
-                    c.dim
-                };
-                // The first of a month says which one it is.
-                let short = if o.first() && ui.p.measure(&o.title, 9.0, 400) <= r.w { &o.title } else { &o.number };
-                ui.center(short, rect(r.x, q.y + 18.0, r.w, 12.0), 9.0, 400, color);
-                detail = o.full.clone();
-            }
-            ui.center(&st.day_number(d), number, 13.5, 600, col);
-            let n = st.count(d, 3);
-            for k in 0..n {
-                ui.p.circle(q.cx() + (k as f32 - (n as f32 - 1.0) / 2.0) * 5.0, dots, 1.7, if on { c.on_accent } else { c.accent });
-            }
-            let spot = ui.spot(q, &st.long_date(d), 12.0, Act::Day(d));
-            spot.role = Role::Radio(on);
-            spot.detail = detail;
+            let spot = ui.spot(r.center(DAY, DAY), &st.long_date(d), 12.0, Act::Day(d));
+            spot.role = Role::Radio(d == st.day);
+            spot.detail = st.second(d).map(|o| o.full.clone()).unwrap_or_default();
         }
     }
+    ui.out.leaf = Some(leaf);
     a.cut_top(8.0);
     let list = a.cut_top(events as f32 * EVENT);
     match st.agenda(st.day).len() {
@@ -788,6 +848,26 @@ mod tests {
         let mut st = state();
         st.cfg.status.calendar = false;
         st
+    }
+    #[test]
+    fn a_leaf_turns_only_to_other_days() {
+        let easel = Easel::new();
+        let mut st = state();
+        let ctx = screen(1080.0);
+        let mut leaf = |days: i64| {
+            st.day = st.day.add(days);
+            let size = month_size(&st, ctx);
+            easel.draw(&st, ctx, size, month).leaf.expect("the days are shown")
+        };
+        let first = leaf(0);
+        let chosen = leaf(1);
+        assert!(first.same(&chosen) && first.chosen != chosen.chosen, "only the mark goes to the next day");
+        assert_eq!(first.way(&chosen), None);
+        let later = leaf(40);
+        assert!(!first.same(&later));
+        assert_eq!((first.way(&later), later.way(&first)), (Some(1.0), Some(-1.0)));
+        let on = later.chosen.expect("the chosen day is always in sight");
+        assert!(later.area.contains(on.cx(), on.cy()));
     }
     #[test]
     fn many_notifications_do_not_push_the_button_to_clear_them_out_of_sight() {
