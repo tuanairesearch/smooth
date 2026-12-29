@@ -2261,12 +2261,21 @@ impl App {
         }
     }
     /// Show for a moment that something small has changed.
-    pub fn hint(&mut self, glyph: char, what: &str, how: &'static str) {
+    pub fn hint(&mut self, glyph: char, what: &str, how: &str) {
         if self.st.cfg.pill.changes {
-            self.st.hush();
-            self.st.hint = Some(Hint { glyph, what: what.into(), how, until: Instant::now() + Duration::from_millis(1800) });
-            self.dirty |= topic::PILL;
+            self.mention(glyph, what, how);
         }
+    }
+    /// Say that something was copied, and what.
+    pub fn tell_copy(&mut self, what: &str) {
+        if self.st.cfg.pill.copies {
+            self.mention(g::COPY, tr("Copied"), what);
+        }
+    }
+    fn mention(&mut self, glyph: char, what: &str, how: &str) {
+        self.st.hush();
+        self.st.hint = Some(Hint { glyph, what: what.into(), how: how.into(), until: Instant::now() + Duration::from_millis(1800) });
+        self.dirty |= topic::PILL;
     }
     /// Whether the pill shows the brightness, and not Windows. That needs a bar that can be seen: on the lock screen there is none.
     fn tells_brightness(&self) -> bool {

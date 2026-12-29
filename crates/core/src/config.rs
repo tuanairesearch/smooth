@@ -899,6 +899,8 @@ pub struct PillCfg {
     pub brightness: bool,
     /// Caps Lock, Num Lock and another sound output show for a moment.
     pub changes: bool,
+    /// And so does what was copied.
+    pub copies: bool,
     pub music: bool,
     /// Players whose music it leaves out, by the names Windows has for them.
     pub quiet: Vec<String>,
@@ -1225,6 +1227,7 @@ impl Default for PillCfg {
             words: String::new(),
             brightness: true,
             changes: true,
+            copies: true,
             music: true,
             quiet: vec![],
             keys: true,

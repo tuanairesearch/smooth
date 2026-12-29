@@ -234,23 +234,30 @@ fn detail(st: &State, i: Island, monitor: isize) -> String {
     }
 }
 
+/// What a click on something in the pill opens, and what that is called.
+fn opens(st: &State, what: &Pill) -> Option<(String, Act)> {
+    Some(match what {
+        Pill::Toast => super::note::whole(st.toast.as_ref()?),
+        Pill::Agents => match st.busy_agents()[..] {
+            [a] => (pair(&a.title, doing(a.phase)), Act::Agent(a.id.clone())),
+            [a, ..] if a.by != Maker::T3 => (a.by.name().into(), Act::Agent(a.id.clone())),
+            _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
+        },
+        Pill::Hint => {
+            let h = st.hint.as_ref()?;
+            (format!("{} {}", h.what, h.how).trim().into(), if h.glyph == g::COPY { Act::OpenShelf } else { Act::Toggle(What::Home) })
+        }
+        Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
+        Pill::Code => (pair(tr("Copy"), &st.code.as_ref()?.digits), Act::CopyCode),
+        Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home })),
+        _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
+    })
+}
 /// Islands that are one big button: what they are called and what they open.
 fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
-        Island::Pill => Some(match st.pill(monitor) {
-            Pill::Toast => super::note::whole(st.toast.as_ref()?),
-            Pill::Agents => match st.busy_agents()[..] {
-                [a] => (pair(&a.title, doing(a.phase)), Act::Agent(a.id.clone())),
-                [a, ..] if a.by != Maker::T3 => (a.by.name().into(), Act::Agent(a.id.clone())),
-                _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
-            },
-            Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
-            Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
-            Pill::Code => (pair(tr("Copy"), &st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home })),
-            _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
-        }),
+        Island::Pill => opens(st, &st.pill(monitor)),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
         Island::Gpu => w("Graphics card"),
@@ -1268,6 +1275,17 @@ fn sung(f: &mut Flow, st: &State, ctx: Ctx, t: &smooth_platform::media::Track) {
         ui.out.pieces.push(Piece { r: rect(r.x, r.h - 22.0, r.w, 15.0), shows: Bit::Words(below) });
     });
 }
+/// What is to be seen of such a part. When that changes, the new look takes the place of the old one softly, but not with every
+/// second of a timer.
+pub fn piece_look(st: &State, shows: &Bit) -> String {
+    match shows {
+        Bit::Cover => format!("{:?}{}", st.cover.as_ref().map(|c| std::rc::Rc::as_ptr(&c.1)), st.track.as_ref().map_or("", |t| &t.app)),
+        Bit::Words(s) => s.clone(),
+        Bit::Timer { chip } => format!("{chip}{:?}", st.timer.as_ref().map(|t| (t.paused.is_some(), t.focus))),
+        Bit::Next(start) => until(st, *start),
+        Bit::Agents => format!("{:?}", st.busy_agents().first().map(|a| (a.id.as_str(), a.phase.waits()))),
+    }
+}
 /// Paint a part of the pill that has a place of its own.
 pub fn piece(ui: &mut Ui, shows: &Bit) {
     let (st, r) = (ui.st, ui.p.area());
@@ -1278,6 +1296,109 @@ pub fn piece(ui: &mut Ui, shows: &Bit) {
             _ => {}
         },
         Bit::Words(s) => ui.center(s, r, 11.0, 400, ui.c.dim),
+        Bit::Timer { chip } => {
+            let Some(t) = &st.timer else { return };
+            let (c, (time, full)) = (ui.c, t.shown());
+            let (ring, size, line) = if *chip { (rect(4.0, 4.0, 22.0, 22.0), 13.5, 2.6) } else { (rect(0.0, (r.h - 28.0) / 2.0, 28.0, 28.0), 15.0, 3.0) };
+            if *chip {
+                ui.plate(r, CHIP_H / 2.0, c.card);
+            }
+            ui.p.ring(ring.cx(), ring.cy(), if *chip { 9.7 } else { 12.0 }, line, full, if *chip && t.paused.is_some() { c.faint } else { c.accent }, c.track);
+            let glyph = match (&t.paused, t.focus) {
+                (Some(_), _) if *chip => g::PAUSE,
+                (_, true) => g::FOCUS,
+                _ => g::TIMER,
+            };
+            ui.p.icon(glyph, ring, if *chip { 9.0 } else { 11.0 }, c.dim);
+            let x = ring.right() + if *chip { 7.0 } else { 10.0 };
+            ui.text(&time, rect(x, r.y, r.w - x, r.h), size, 600, if *chip && t.paused.is_some() { c.dim } else { c.text });
+        }
+        Bit::Next(start) => {
+            let c = ui.c;
+            ui.plate(r, CHIP_H / 2.0, c.card);
+            ui.p.icon(g::CALENDAR, rect(9.0, 0.0, 16.0, r.h), 13.0, c.accent);
+            ui.text(&until(st, *start), rect(31.0, 0.0, r.w - 31.0, r.h), 13.0, 600, c.text);
+        }
+        Bit::Agents => {
+            let (c, list) = (ui.c, st.busy_agents());
+            let Some(a) = list.first() else { return };
+            let waits = a.phase.waits();
+            ui.plate(r, CHIP_H / 2.0, c.card);
+            face_of(ui, st, a, rect(5.0, 5.0, 20.0, 20.0));
+            ui.text(&list.len().to_string(), rect(32.0, 0.0, r.w - 32.0, r.h), 13.0, 600, if waits { c.warn } else { c.text });
+        }
+    }
+}
+/// The app of an agent, or its mark.
+fn face_of(ui: &mut Ui, st: &State, a: &smooth_core::agents::Agent, r: Rect) {
+    match st.app_by(a.by) {
+        Some(a) => ui.picture(&IconRef::App(a.id.clone()), r),
+        None if a.by != Maker::T3 => super::marks::draw(ui.p, a.by.name(), r.center(r.w * 0.77, r.h * 0.77), ui.c.text),
+        None => ui.p.icon(g::CODE, r, r.h * 0.6, ui.c.dim),
+    }
+}
+/// How long it is until an event, as short as it gets.
+fn until(st: &State, start: i64) -> String {
+    match (start - st.now + 59) / 60 {
+        min if min > 0 => format!("{min} {}", tr("min")),
+        _ => tr("now").into(),
+    }
+}
+/// How much room the time of a timer takes. It stays the same while that runs.
+fn time_width(sh: &Shared, t: &Timer, size: f32) -> f32 {
+    let time = t.shown().0;
+    let like = if t.counts_up() { time.replace(|c: char| c.is_ascii_digit(), "0") } else { countdown(t.total) };
+    let wide = |s: &str| sh.measure(s, size, 600, None).0;
+    wide(&time).max(wide(&like)).ceil() + 1.0
+}
+
+/// What goes on beside something else is there in short, on a ground of its own.
+const CHIP_H: f32 = 30.0;
+const CHIP_GAP: f32 = 8.0;
+fn chip_width(sh: &Shared, st: &State, what: &Pill) -> f32 {
+    let wide = |s: &str| sh.measure(s, 13.0, 600, None).0.ceil() + 1.0;
+    match what {
+        Pill::Media => CHIP_H,
+        Pill::Timer => st.timer.as_ref().map_or(0.0, |t| 33.0 + time_width(sh, t, 13.5) + 11.0),
+        Pill::Next(start, _) => 31.0 + wide(&until(st, *start)) + 12.0,
+        Pill::Agents => 32.0 + wide(&st.busy_agents().len().to_string()) + 12.0,
+        _ => 0.0,
+    }
+}
+fn chip(f: &mut Flow, st: &State, what: &Pill) {
+    let shows = match what {
+        Pill::Media => Bit::Cover,
+        Pill::Timer => Bit::Timer { chip: true },
+        Pill::Next(start, _) => Bit::Next(*start),
+        Pill::Agents => Bit::Agents,
+        _ => return,
+    };
+    let w = chip_width(f.sh, st, what);
+    f.add(w, |ui, r| {
+        let r = r.center(w, CHIP_H);
+        ui.out.pieces.push(Piece { r, shows });
+        let Some((name, act)) = opens(st, what) else { return };
+        let name = match (what, &st.timer) {
+            (Pill::Timer, Some(t)) => pair(timer_name(t), &t.shown().0),
+            (Pill::Next(_, title), _) => title.clone(),
+            _ => name,
+        };
+        ui.spot(r, &name, if *what == Pill::Media { 9.0 } else { CHIP_H / 2.0 }, act).alt = Act::Open(What::Menu(Menu::Bar));
+    });
+}
+/// How much what goes on besides takes at the end of the pill.
+fn side_width(sh: &Shared, st: &State, what: &Pill) -> f32 {
+    st.beside(what).map_or(0.0, |p| chip_width(sh, st, &p) + CHIP_GAP)
+}
+fn timer_name(t: &Timer) -> &'static str {
+    if t.paused.is_some() {
+        tr("Paused")
+    } else if t.focus {
+        tr("Focus")
+    } else if t.counts_up() {
+        tr("Stopwatch")
+    } else {
+        tr("Timer")
     }
 }
 /// How high what waits on the pill is there, and how much the button beside it takes.
@@ -1322,22 +1443,44 @@ fn shelf(f: &mut Flow, st: &State, what: &Pill) {
 }
 fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     let now = st.pill(ctx.monitor);
-    let wide = if matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint) {
-        let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
-        let rests = st.pill_below(ctx.monitor);
-        let more = shelf_width(st, &rests);
-        says(&mut below, st, ctx, rests, 0.0);
-        below.x += more;
-        below.x.ceil()
-    } else {
-        0.0
-    };
-    says(f, st, ctx, now.clone(), wide);
-    shelf(f, st, &now);
+    let signs = st.signs(ctx.monitor);
+    if !matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint) {
+        return stays(f, st, ctx, now, &signs);
+    }
+    let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
+    stays(&mut below, st, ctx, st.pill_below(ctx.monitor), &signs);
+    // It only takes the middle: what goes on keeps its places at both ends.
+    if let Some(first) = signs.first() {
+        f.gap(8.0);
+        chip(f, st, first);
+    }
+    let end = signs.get(1).map_or(0.0, |s| chip_width(f.sh, st, s) + CHIP_GAP);
+    says(f, st, ctx, now, below.x.ceil() - end);
+    if let Some(second) = signs.get(1) {
+        chip(f, st, second);
+        f.gap(CHIP_GAP);
+    }
+}
+/// What the pill shows for longer than a moment, with what goes on besides and what waits there.
+fn stays(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, signs: &[Pill]) {
+    says(f, st, ctx, what.clone(), 0.0);
+    if matches!(what, Pill::Toast | Pill::Shot | Pill::Code) {
+        // In the bar the others would have to make room for that.
+        for s in signs.iter().filter(|_| st.cfg.pill_up()) {
+            chip(f, st, s);
+            f.gap(CHIP_GAP);
+        }
+    } else if let Some(other) = st.beside(&what) {
+        chip(f, st, &other);
+        f.gap(CHIP_GAP);
+    }
+    shelf(f, st, &what);
 }
 /// What comes up only for a moment stays as `wide` as what was there, as far as it can, so that the neighbours keep their places.
 fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
     let c = f.c;
+    // Between two things that must not move it does with less.
+    let least = if f.x > 0.0 { 48.0 } else { 80.0 };
     match what {
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
             // As round as it gets.
@@ -1368,11 +1511,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             let Some(a) = list.first() else { return };
             let waits = a.phase.waits();
             f.gap(11.0);
-            f.add(26.0, |ui, r| match st.app_by(a.by) {
-                Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(26.0, 26.0)),
-                None if a.by != Maker::T3 => super::marks::draw(ui.p, a.by.name(), r.center(20.0, 20.0), c.text),
-                None => ui.p.icon(g::CODE, r, 16.0, c.dim),
-            });
+            f.add(26.0, |ui, r| face_of(ui, st, a, r.center(26.0, 26.0)));
             f.gap(10.0);
             let n = list.len() as u64;
             let title = match n {
@@ -1419,7 +1558,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 return;
             };
             // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
-            let width = keys.width - shelf_width(st, &Pill::Media);
+            let width = keys.width - shelf_width(st, &Pill::Media) - side_width(f.sh, st, &Pill::Media);
             let room = width - COVER;
             let left = room - 3.0 * KEY - 14.0;
             let step = if left >= 84.0 {
@@ -1453,30 +1592,11 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
-            let (time, full) = t.shown();
             f.gap(10.0);
-            f.add(28.0, |ui, r| {
-                ui.p.ring(r.cx(), r.cy(), 12.0, 3.0, full, c.accent, c.track);
-                ui.p.icon(if t.focus { g::FOCUS } else { g::TIMER }, r, 11.0, c.dim);
-            });
-            f.gap(10.0);
-            let like = if t.counts_up() { time.replace(|c: char| c.is_ascii_digit(), "0") } else { countdown(t.total) };
-            f.sized(&time, &like, 15.0, 600, c.text);
+            let w = 38.0 + time_width(f.sh, t, 15.0);
+            f.add(w, |ui, r| ui.out.pieces.push(Piece { r: r.center(w, 30.0), shows: Bit::Timer { chip: false } }));
             f.gap(8.0);
-            f.text(
-                if t.paused.is_some() {
-                    tr("Paused")
-                } else if t.focus {
-                    tr("Focus")
-                } else if t.counts_up() {
-                    tr("Stopwatch")
-                } else {
-                    tr("Timer")
-                },
-                12.5,
-                400,
-                c.dim,
-            );
+            f.text(timer_name(t), 12.5, 400, c.dim);
             f.gap(10.0);
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);
@@ -1569,14 +1689,14 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 }
             };
             f.gap(12.0);
-            level(f, v, wide);
+            level(f, v, wide, least);
         }
         Pill::Light => {
             let Some((v, _)) = st.light else { return };
             f.gap(16.0);
             f.icon(g::SUN, 16.0, c.text);
             f.gap(12.0);
-            level(f, v, wide);
+            level(f, v, wide, least);
         }
         Pill::Keyboard => {
             let Some(l) = st.keyboard.layout() else { return };
@@ -1740,8 +1860,12 @@ fn lines(f: &mut Flow, time: &str, date: &str) {
 /// What has changed, in the middle of the pill.
 fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32) {
     let c = f.c;
+    let wide = wide - f.x;
     let w = f.wide(what, 13.5, 600).min(230.0).ceil() + 1.0;
-    let more = if how.is_empty() { 0.0 } else { 9.0 + f.wide(how, 12.5, 400).ceil() };
+    // What was copied can be long.
+    let most = (wide - 72.0 - w).clamp(120.0, 260.0);
+    let how_w = f.wide(how, 12.5, 400).ceil().min(most) + 1.0;
+    let more = if how.is_empty() { 0.0 } else { 8.0 + how_w };
     let side = ((wide - 63.0 - w - more) / 2.0).max(0.0);
     f.gap(16.0 + side);
     f.icon(glyph, 16.0, c.dim);
@@ -1749,15 +1873,15 @@ fn hint(f: &mut Flow, glyph: char, what: &str, how: &str, wide: f32) {
     f.add(w, |ui, r| ui.text(what, r, 13.5, 600, c.text));
     if more > 0.0 {
         f.gap(8.0);
-        f.text(how, 12.5, 400, c.dim);
+        f.add(how_w, |ui, r| ui.text(how, r, 12.5, 400, c.dim));
     }
     f.gap(18.0 + side);
 }
-/// A line that shows how much, and the number.
-fn level(f: &mut Flow, v: f32, wide: f32) {
+/// A line that shows how much, and the number. If the line would be shorter than `least`, the pill gets longer.
+fn level(f: &mut Flow, v: f32, wide: f32, least: f32) {
     let c = f.c;
     let room = wide - f.x - 29.0 - f.wide("100%", 13.0, 600).ceil();
-    f.add(if room < 80.0 { 130.0 } else { room }, |ui, r| {
+    f.add(if room < least { 130.0 } else { room }, |ui, r| {
         let b = rect(r.x, r.cy() - 3.0, r.w, 6.0);
         ui.p.fill(b, 3.0, c.track);
         ui.p.fill(rect(b.x, b.y, (b.w * v).max(if v > 0.0 { 6.0 } else { 0.0 }), b.h), 3.0, c.accent);
@@ -1809,6 +1933,50 @@ pub fn code(ui: &mut Ui) {
 mod tests {
     fn plain() -> smooth_platform::util::SystemLook {
         smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
+    }
+    #[test]
+    fn what_goes_on_keeps_its_place_while_something_else_is_said() {
+        use super::*;
+        use std::time::{Duration, Instant};
+        let easel = crate::ui::tests::Easel::new();
+        let mut st = crate::ui::tests::state();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 2560.0, h: 1440.0 };
+        let until = Instant::now() + Duration::from_secs(60);
+        let look = |st: &State| {
+            let mut size = (0.0, 0.0);
+            easel.draw(st, ctx, (10.0, 10.0), |ui| size = super::size(st, ui.p.shared(), ctx, Island::Pill));
+            let out = easel.draw(st, ctx, size, |ui| draw(ui, Island::Pill));
+            let find = |want: fn(&Bit) -> bool| out.pieces.iter().find(|p| want(&p.shows)).map(|p| p.r);
+            let places = (find(|b| matches!(b, Bit::Cover)), find(|b| matches!(b, Bit::Timer { .. })));
+            (size, places, out)
+        };
+        let apart = |a: Rect, b: Rect| a.right() <= b.x || b.right() <= a.x;
+        for up in [true, false] {
+            st.cfg.pill.on_top = up;
+            (st.hint, st.volume_until, st.timer) = (None, None, None);
+            st.track = Some(crate::state::tests::track("player", true));
+            let alone = look(&st);
+            assert!(alone.1 .0.is_some() && alone.1 .1.is_none());
+            st.timer = Some(Timer { ends: until, total: 1500, paused: None, focus: true });
+            let (size, both, out) = look(&st);
+            let (cover, timer) = (both.0.unwrap(), both.1.unwrap());
+            assert!(size.0 > alone.0 .0 && apart(cover, timer) && timer.right() <= size.0 - 7.0);
+            assert!(out.wave.is_some_and(|w| apart(w.0, timer)));
+            // The music opens the player, the clock what belongs to the clock.
+            let at = |r: Rect| out.spots.iter().rfind(|s| s.r.contains(r.cx(), r.cy())).map(|s| s.label.clone());
+            assert!(at(timer).unwrap().starts_with(tr("Focus")) && at(cover).unwrap().starts_with("Northern"));
+            // Both stay where they are while something is copied or made louder.
+            let copied = |how: String| Some(Hint { glyph: g::COPY, what: "Copied".into(), how, until });
+            st.hint = copied(String::new());
+            assert_eq!((look(&st).0, look(&st).1), (size, both));
+            // Only for a few words of what it was the pill grows, if it is too short for them.
+            st.hint = copied("All the windows are glowing over the harbour".repeat(9));
+            let long = look(&st);
+            assert!(long.0 .0 >= size.0 && long.0 .0 < size.0 + 130.0 && long.1 .0 == both.0);
+            assert!((long.0 .0 - long.1 .1.unwrap().right() - (size.0 - timer.right())).abs() < 1.1);
+            st.volume_until = Some(until);
+            assert_eq!((look(&st).0, look(&st).1), (size, both));
+        }
     }
     #[test]
     fn a_long_line_of_a_song_gets_more_rows_at_the_top_of_the_screen() {

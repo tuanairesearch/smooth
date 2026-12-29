@@ -406,6 +406,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.at_rest",
             "pill.brightness",
             "pill.changes",
+            "pill.copies",
             "pill.music",
             "pill.keys",
             "pill.progress",
@@ -919,6 +920,9 @@ fn pill(l: &mut List) {
         l.toggle(tr("Brightness"), tr("The pill shows it instead of the Windows bubble"), cfg.pill.brightness, |c| c.pill.brightness ^= true);
     }
     l.toggle(tr("Small changes"), tr("Caps Lock, Num Lock and another sound output show for a moment"), cfg.pill.changes, |c| c.pill.changes ^= true);
+    if cfg.feeds.clipboard {
+        l.toggle(tr("What you copied"), tr("For a moment, also while it shows something else"), cfg.pill.copies, |c| c.pill.copies ^= true);
+    }
 }
 
 fn apps(l: &mut List) {

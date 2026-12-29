@@ -159,30 +159,44 @@ pub fn change(old: &Key, new: &Key) -> Change {
     }
 }
 
+/// What the pill says, and how.
+fn pill_key(st: &State, monitor: isize) -> (String, String) {
+    (
+        match st.pill(monitor) {
+            Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
+            Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
+            Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
+            Pill::Hint => st.hint.as_ref().map_or(String::new(), |h| format!("h{}{}", h.what, h.how)),
+            Pill::Idle => format!("{:?}", st.cfg.pill.at_rest),
+            p => format!("{p:?}"),
+        },
+        match st.keys {
+            _ if st.pill(monitor) != Pill::Media => String::new(),
+            Some(k) if k.monitor == monitor => "keys".into(),
+            _ => {
+                if bar::singing(st) {
+                    "words".into()
+                } else {
+                    String::new()
+                }
+            }
+        } + if st.pill_lies(monitor) { " lies" } else { "" },
+    )
+}
+
 pub fn key(st: &State, w: &What, monitor: isize) -> Key {
     use smooth_core::config::Island as I;
     let (shell, content) = match w {
-        What::Island(I::Pill) => (
-            match st.pill(monitor) {
-                Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
-                Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
-                Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
-                Pill::Hint => st.hint.as_ref().map_or(String::new(), |h| format!("h{}{}", h.what, h.how)),
-                Pill::Idle => format!("{:?}", st.cfg.pill.at_rest),
-                p => format!("{p:?}"),
-            },
-            match st.keys {
-                _ if st.pill(monitor) != Pill::Media => String::new(),
-                Some(k) if k.monitor == monitor => "keys".into(),
-                _ => {
-                    if bar::singing(st) {
-                        "words".into()
-                    } else {
-                        String::new()
-                    }
-                }
-            } + if st.pill_lies(monitor) { " lies" } else { "" },
-        ),
+        What::Island(I::Pill) if !st.signs(monitor).is_empty() => {
+            // What goes on stays in sight, whatever comes in between, so it is always the same pill: only what is
+            // different on it cross-fades.
+            let mut said = pill_key(st, monitor);
+            for s in st.signs(monitor) {
+                said.0 += &format!(" {:?}", std::mem::discriminant(&s));
+            }
+            ("on".into(), said.0 + &said.1)
+        }
+        What::Island(I::Pill) => pill_key(st, monitor),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
@@ -276,7 +290,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     }
 }
 
-pub use bar::{piece, singing};
+pub use bar::{piece, piece_look, singing};
 pub use home::{crowded_out, day, day_row};
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {

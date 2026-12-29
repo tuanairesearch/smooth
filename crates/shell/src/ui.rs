@@ -240,6 +240,13 @@ pub enum Bit {
     Cover,
     /// What stands small below a line.
     Words(String),
+    /// How much is left of a timer. `chip`: smaller, on a ground of its own beside something else.
+    Timer {
+        chip: bool,
+    },
+    /// How long until an event, and how many agents there are.
+    Next(i64),
+    Agents,
 }
 
 /// Everything a view declares besides what it paints.

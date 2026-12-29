@@ -95,6 +95,10 @@ impl App {
             }
         }
         if !self.remembers(if let StashKind::Text(t) = &c.kind { t } else { "" }) {
+            if self.st.cfg.feeds.clipboard {
+                // A password is nobody's business, but that it was copied is good to know.
+                self.tell_copy("");
+            }
             return;
         }
         let shot = c.picture.is_some_and(|p| p.shot);
@@ -119,6 +123,9 @@ impl App {
             self.sketch = Some(id);
         } else if let Some(p) = c.small.filter(|_| shot) {
             self.offer(id, p);
+        } else if !shot {
+            let title = self.st.stash.get(id).map(crate::views::clips::title).unwrap_or_default();
+            self.tell_copy(&title.chars().take(80).collect::<String>());
         }
     }
     /// Pictures were dropped on the bar. If none of them could be read, the text that came along is better than nothing.

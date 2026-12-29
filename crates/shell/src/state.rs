@@ -561,7 +561,7 @@ pub struct Keys {
 pub struct Hint {
     pub glyph: char,
     pub what: String,
-    pub how: &'static str,
+    pub how: String,
     pub until: Instant,
 }
 
@@ -1358,26 +1358,50 @@ impl State {
     }
     /// What it shows when nothing has just happened. That can last for hours.
     pub fn pill_rest(&self) -> Pill {
-        if self.timer.is_some() {
-            Pill::Timer
-        } else if self.music().is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) {
-            Pill::Media
-        } else if let Some((start, title)) = self.next_event() {
-            Pill::Next(start, title.into())
-        } else if !self.busy_agents().is_empty() {
-            Pill::Agents
-        } else if self.music().is_some() && self.gives_way().is_none_or(|t| t > Instant::now()) {
-            Pill::Media
-        } else {
-            Pill::Idle
+        let silent = || self.music().is_some() && self.gives_way().is_none_or(|t| t > Instant::now());
+        self.ongoing().next().unwrap_or_else(|| if silent() { Pill::Media } else { Pill::Idle })
+    }
+    /// All that goes on for longer, and what matters most first. A timer needs little room, so where there is enough for both
+    /// the music goes before it and has it at its side.
+    fn ongoing(&self) -> impl Iterator<Item = Pill> + '_ {
+        let timer = self.timer.is_some().then_some(Pill::Timer);
+        let music = self.music().is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)).then_some(Pill::Media);
+        let first = if self.one_at_a_time() { [timer, music] } else { [music, timer] };
+        let next = std::iter::once_with(|| self.next_event().map(|(start, title)| Pill::Next(start, title.into())));
+        let agents = std::iter::once_with(|| (!self.busy_agents().is_empty()).then_some(Pill::Agents));
+        first.into_iter().chain(next).chain(agents).flatten()
+    }
+    /// The pill of an upright bar has no room for a second thing.
+    fn one_at_a_time(&self) -> bool {
+        self.cfg.bar.edge.upright()
+    }
+    /// What goes on besides, for the side of the pill. An event only once it is near.
+    pub fn beside(&self, what: &Pill) -> Option<Pill> {
+        let other = |p: &Pill| std::mem::discriminant(p) != std::mem::discriminant(what);
+        let near = |p: &Pill| !matches!(p, Pill::Next(start, _) if *start - self.now > 900);
+        self.ongoing().filter(|_| !self.one_at_a_time()).find(|p| other(p) && near(p))
+    }
+    /// What the pill keeps in sight while it says something that is over in a moment: at most two things.
+    pub fn signs(&self, monitor: isize) -> Vec<Pill> {
+        if self.one_at_a_time() {
+            return vec![];
         }
+        let main = match self.pill_below(monitor) {
+            Pill::Shot | Pill::Toast | Pill::Code => self.pill_rest(),
+            p => p,
+        };
+        if main == Pill::Idle {
+            return vec![];
+        }
+        let side = self.beside(&main);
+        [main].into_iter().chain(side).collect()
     }
     /// Between two songs Windows reports a pause, or nothing at all, for a moment. Whether that is worth waiting for: the
     /// pill would show something else in between. `open`: somebody is looking at the button, which must answer at once.
     pub fn between_songs(&self, next: Option<&os::media::Track>, open: bool) -> bool {
         let Some(now) = &self.track else { return false };
         let Some(next) = next else { return true };
-        !open && now.playing && !next.playing && now.app == next.app && (self.next_event().is_some() || !self.busy_agents().is_empty())
+        !open && now.playing && !next.playing && now.app == next.app && (self.timer.is_some() || self.next_event().is_some() || !self.busy_agents().is_empty())
     }
     /// How long the pill shows what has become of the music, if that is news.
     pub fn song_news(&self, next: Option<&os::media::Track>) -> Option<Duration> {
@@ -1777,9 +1801,37 @@ pub mod tests {
         assert!(st.song_news(Some(&b)).is_none(), "the pill leaves this player out");
         st.cfg.pill.quiet.clear();
         st.timer = Some(Timer { ends: Instant::now(), total: 60, paused: None, focus: false });
+        st.cfg.bar.edge = smooth_core::config::Edge::Left;
         assert!(st.pill(0) == Pill::Timer);
         st.song_until = Some(Instant::now() + Duration::from_secs(9));
         assert!(st.pill(0) == Pill::Media);
+    }
+    #[test]
+    fn two_things_go_on_at_once() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let soon = Some(Instant::now() + Duration::from_secs(9));
+        assert!(st.signs(0).is_empty() && st.beside(&Pill::Idle).is_none());
+        st.track = Some(track("a", true));
+        assert_eq!((st.pill(0), st.signs(0)), (Pill::Media, vec![Pill::Media]));
+        st.timer = Some(Timer { ends: Instant::now() + Duration::from_secs(60), total: 60, paused: None, focus: true });
+        assert_eq!((st.pill(0), st.beside(&Pill::Media)), (Pill::Media, Some(Pill::Timer)));
+        // Something short comes in between, and both stay in sight.
+        st.hint = Some(Hint { glyph: ' ', what: "Copied".into(), how: String::new(), until: soon.unwrap() });
+        assert_eq!((st.pill(0), st.signs(0)), (Pill::Hint, vec![Pill::Media, Pill::Timer]));
+        st.hint = None;
+        // Silent music makes room, once that has been told.
+        st.track.as_mut().unwrap().playing = false;
+        assert_eq!((st.pill(0), st.signs(0)), (Pill::Timer, vec![Pill::Timer]));
+        st.song_until = soon;
+        assert_eq!((st.pill(0), st.signs(0)), (Pill::Media, vec![Pill::Media, Pill::Timer]));
+        st.song_until = None;
+        // An event waits until it is near.
+        st.events = vec![Event { title: "Dentist".into(), place: String::new(), start: st.now + 3000, end: st.now + 4000, all_day: false, link: None }];
+        assert_eq!(st.beside(&Pill::Timer), None);
+        st.events[0].start = st.now + 600;
+        assert!(matches!(st.beside(&Pill::Timer), Some(Pill::Next(..))));
+        st.cfg.bar.edge = smooth_core::config::Edge::Left;
+        assert!(st.beside(&Pill::Timer).is_none() && st.signs(0).is_empty());
     }
     #[test]
     fn music_that_is_left_out_is_not_in_the_pill() {

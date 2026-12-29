@@ -562,11 +562,21 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         (t.title, t.artist, t.playing, t.can_prev) = ("Lights".into(), "Quiet".into(), false, false);
                         st.keys = Some(Keys { monitor: 1, width: 0.0, hold: true });
                     }
+                    "music-timer" | "music-timer-copied" | "music-timer-volume" | "music-timer-over" => {
+                        sing(st);
+                        st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true });
+                        match mode {
+                            "music-timer-copied" => st.hint = Some(Hint { glyph: g::COPY, what: tr("Copied").into(), how: "Swaying in the rain".into(), until: soon }),
+                            "music-timer-volume" => st.volume_until = Some(soon),
+                            "music-timer-over" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
+                            _ => {}
+                        }
+                    }
                     "volume" => st.volume_until = Some(soon),
                     "louder" => (st.volume_until, st.louder) = (Some(soon), st.tasks.iter().find(|t| !t.windows.is_empty()).map(|t| (t.id.clone(), 0.4))),
                     "keyboard" => st.keyboard_until = Some(soon),
-                    "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On"), until: soon }),
-                    "output" => st.hint = Some(Hint { glyph: g::HEADPHONES, what: "Headphones (WH-900)".into(), how: "", until: soon }),
+                    "caps" => st.hint = Some(Hint { glyph: g::KEYBOARD, what: "Caps Lock".into(), how: tr("On").into(), until: soon }),
+                    "output" => st.hint = Some(Hint { glyph: g::HEADPHONES, what: "Headphones (WH-900)".into(), how: String::new(), until: soon }),
                     "light" => st.light = Some((0.7, soon)),
                     "greeting" | "date" | "weather" | "words" | "dot" => {
                         quiet(st);
