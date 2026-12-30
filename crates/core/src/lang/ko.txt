@@ -958,3 +958,4 @@ Point at the music to open the player = 음악을 가리키면 플레이어 열�
 Repeat is off = 반복 꺼짐
 Everything repeats = 전체 반복
 This song repeats = 이 곡 반복
+Clock in the corner while the bar is hidden = 막대가 숨겨진 동안 구석에 시계 표시

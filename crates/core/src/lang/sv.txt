@@ -960,3 +960,4 @@ Point at the music to open the player = Peka på musiken för att öppna spelare
 Repeat is off = Upprepning är av
 Everything repeats = Allt upprepas
 This song repeats = Den här låten upprepas
+Clock in the corner while the bar is hidden = Klocka i hörnet medan fältet är dolt

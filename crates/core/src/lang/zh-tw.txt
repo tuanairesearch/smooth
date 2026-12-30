@@ -959,3 +959,4 @@ Point at the music to open the player = 指向音樂時開啟播放器
 Repeat is off = 重複播放已關閉
 Everything repeats = 重複播放全部
 This song repeats = 重複播放此歌曲
+Clock in the corner while the bar is hidden = 工作列隱藏時在角落顯示時鐘

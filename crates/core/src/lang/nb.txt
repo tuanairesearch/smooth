@@ -961,3 +961,4 @@ Point at the music to open the player = Pek på musikken for å åpne spilleren
 Repeat is off = Gjentakelse er av
 Everything repeats = Alt gjentas
 This song repeats = Denne sangen gjentas
+Clock in the corner while the bar is hidden = Klokke i hjørnet mens linjen er skjult

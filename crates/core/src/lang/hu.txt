@@ -957,3 +957,4 @@ Point at the music to open the player = A zenére mutatva megnyílik a lejátsz�
 Repeat is off = Az ismétlés ki van kapcsolva
 Everything repeats = Minden ismétlődik
 This song repeats = Ez a dal ismétlődik
+Clock in the corner while the bar is hidden = Óra a sarokban, amíg a sáv rejtve van

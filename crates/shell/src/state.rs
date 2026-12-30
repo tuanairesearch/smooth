@@ -761,6 +761,8 @@ pub struct State {
     /// The chosen day, and the one whose month or week the calendar shows if somebody has turned to another.
     pub day: Date,
     pub turned: Option<Date>,
+    /// The screens where the clock stands by itself, without the rest of its island.
+    pub lone_clocks: Vec<isize>,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
@@ -962,6 +964,7 @@ impl State {
             tab: Tab::Stash,
             day: Date::of(now),
             turned: None,
+            lone_clocks: vec![],
             month: false,
             drafts: Default::default(),
             field: None,

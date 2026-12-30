@@ -961,3 +961,4 @@ Point at the music to open the player = Наведіть на музику, що
 Repeat is off = Повтор вимкнено
 Everything repeats = Повторюється все
 This song repeats = Повторюється ця пісня
+Clock in the corner while the bar is hidden = Годинник у кутку, поки панель прихована

@@ -961,3 +961,4 @@ Point at the music to open the player = ชี้ที่เพลงเพื�
 Repeat is off = ปิดการเล่นซ้ำ
 Everything repeats = เล่นซ้ำทั้งหมด
 This song repeats = เล่นซ้ำเพลงนี้
+Clock in the corner while the bar is hidden = นาฬิกาที่มุมจอขณะที่แถบถูกซ่อน

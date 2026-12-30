@@ -956,3 +956,4 @@ Point at the music to open the player = Přehrávač se otevře po najetí na hu
 Repeat is off = Opakování je vypnuté
 Everything repeats = Opakuje se vše
 This song repeats = Opakuje se tato skladba
+Clock in the corner while the bar is hidden = Hodiny v rohu, když je lišta skrytá

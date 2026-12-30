@@ -247,6 +247,10 @@ pub enum Bit {
     /// How long until an event, and how many agents there are.
     Next(i64),
     Agents,
+    /// The time in the bar. `small`: with the date below it.
+    Time {
+        small: bool,
+    },
 }
 
 /// Everything a view declares besides what it paints.

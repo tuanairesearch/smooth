@@ -962,3 +962,4 @@ Point at the music to open the player = Norādiet uz mūziku, lai atvērtu atska
 Repeat is off = Atkārtošana ir izslēgta
 Everything repeats = Atkārtojas viss
 This song repeats = Atkārtojas šī dziesma
+Clock in the corner while the bar is hidden = Pulkstenis stūrī, kamēr josla ir paslēpta

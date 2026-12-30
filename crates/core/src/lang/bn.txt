@@ -959,3 +959,4 @@ Point at the music to open the player = প্লেয়ার খুলতে
 Repeat is off = রিপিট বন্ধ
 Everything repeats = সব রিপিট হচ্ছে
 This song repeats = এই গান রিপিট হচ্ছে
+Clock in the corner while the bar is hidden = বার লুকানো থাকলে কোণে ঘড়ি

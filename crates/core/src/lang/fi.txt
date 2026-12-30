@@ -961,3 +961,4 @@ Point at the music to open the player = Avaa soitin osoittamalla musiikkia
 Repeat is off = Toisto on pois päältä
 Everything repeats = Kaikki toistetaan uudelleen
 This song repeats = Tämä kappale toistetaan uudelleen
+Clock in the corner while the bar is hidden = Kello kulmassa, kun palkki on piilossa

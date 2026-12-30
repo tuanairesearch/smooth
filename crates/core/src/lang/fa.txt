@@ -965,3 +965,4 @@ Point at the music to open the player = برای باز شدن پخش‌کنند
 Repeat is off = تکرار خاموش است
 Everything repeats = همه تکرار می‌شوند
 This song repeats = این آهنگ تکرار می‌شود
+Clock in the corner while the bar is hidden = ساعت در گوشه وقتی نوار پنهان است

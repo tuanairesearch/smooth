@@ -960,3 +960,4 @@ Point at the music to open the player = Müziğin üzerine gelince oynatıcıyı
 Repeat is off = Tekrar kapalı
 Everything repeats = Hepsi tekrarlanıyor
 This song repeats = Bu şarkı tekrarlanıyor
+Clock in the corner while the bar is hidden = Çubuk gizliyken köşede saat

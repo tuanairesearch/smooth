@@ -956,3 +956,4 @@ Point at the music to open the player = प्लेयर खोलने क�
 Repeat is off = दोहराना बंद है
 Everything repeats = सब दोहराया जा रहा है
 This song repeats = यह गाना दोहराया जा रहा है
+Clock in the corner while the bar is hidden = बार छिपा होने पर कोने में घड़ी

@@ -960,3 +960,4 @@ Point at the music to open the player = Aponte para a música para abrir o playe
 Repeat is off = A repetição está desativada
 Everything repeats = Tudo se repete
 This song repeats = Esta música se repete
+Clock in the corner while the bar is hidden = Relógio no canto enquanto a barra está oculta

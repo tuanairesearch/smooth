@@ -955,3 +955,4 @@ Point at the music to open the player = Wskaż muzykę, aby otworzyć odtwarzacz
 Repeat is off = Powtarzanie jest wyłączone
 Everything repeats = Powtarza się wszystko
 This song repeats = Powtarza się ten utwór
+Clock in the corner while the bar is hidden = Zegar w rogu, gdy pasek jest ukryty

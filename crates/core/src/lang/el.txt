@@ -960,3 +960,4 @@ Point at the music to open the player = Δείξτε τη μουσική για 
 Repeat is off = Η επανάληψη είναι ανενεργή
 Everything repeats = Επαναλαμβάνονται όλα
 This song repeats = Επαναλαμβάνεται αυτό το τραγούδι
+Clock in the corner while the bar is hidden = Ρολόι στη γωνία όσο η γραμμή είναι κρυμμένη

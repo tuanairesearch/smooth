@@ -776,6 +776,8 @@ pub struct Page {
     leaves: Option<Leaves>,
     /// It only takes the place of the same page, so nothing is to come in.
     again: bool,
+    /// How the glass around it moves and grows.
+    with: Option<Spring>,
     hover: Option<Frame>,
     ring: Option<Frame>,
     focus: Option<Frame>,
@@ -820,6 +822,7 @@ impl Page {
             day: None,
             leaves: None,
             again: false,
+            with: None,
             hover: None,
             ring: None,
             focus: None,
@@ -907,7 +910,7 @@ impl Page {
         let (p, was) = (px(at, k), self.size);
         let sized = (p.w, p.h) != (was.w, was.h);
         // The same way as the glass around it.
-        let on = if p.w <= was.w && p.h <= was.h { cx.motion.retreat() } else { cx.motion.panel() }.filter(|_| was.w > 0.0);
+        let on = self.with.filter(|_| was.w > 0.0);
         let pill = *w == What::Island(Island::Pill);
         let lit = pill && self.hover.as_ref().and_then(|f| f.at()).is_some_and(|r| (r.w, r.h) == (was.w, was.h));
         let (ax, ay) = glass.anchor();
@@ -1718,6 +1721,7 @@ impl Surface {
         }
         self.what = what.clone();
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
+        self.page.with = spring;
         if change == views::Change::Content {
             // The chrome is painted again where it stands; only the list cross-fades.
             self.key = key;

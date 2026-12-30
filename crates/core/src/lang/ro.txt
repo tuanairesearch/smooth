@@ -958,3 +958,4 @@ Point at the music to open the player = Indică muzica pentru a deschide playeru
 Repeat is off = Repetarea este oprită
 Everything repeats = Se repetă totul
 This song repeats = Se repetă această melodie
+Clock in the corner while the bar is hidden = Ceas în colț cât timp bara este ascunsă

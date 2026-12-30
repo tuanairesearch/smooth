@@ -961,3 +961,4 @@ Point at the music to open the player = Wijs de muziek aan om de speler te opene
 Repeat is off = Herhalen staat uit
 Everything repeats = Alles wordt herhaald
 This song repeats = Dit nummer wordt herhaald
+Clock in the corner while the bar is hidden = Klok in de hoek terwijl de balk verborgen is

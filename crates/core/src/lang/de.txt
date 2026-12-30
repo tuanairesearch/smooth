@@ -956,3 +956,4 @@ Point at the music to open the player = Player öffnen, wenn man auf die Musik z
 Repeat is off = Wiederholung ist aus
 Everything repeats = Alles wird wiederholt
 This song repeats = Dieser Titel wird wiederholt
+Clock in the corner while the bar is hidden = Uhr in der Ecke, während die Leiste ausgeblendet ist

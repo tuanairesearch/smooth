@@ -200,6 +200,20 @@ pub fn alone(st: &State, ctx: Ctx, len: f32) -> f32 {
         _ => ((whole - len) / 2.0).round(),
     }
 }
+/// Where the clock goes that stays without the bar: first it only lets go of its island at `r`, and the time does not move.
+/// Then it runs to the end of the edge, in the `corner` of the screen. `size` is that of the clock, or of what is open in it.
+pub fn lone_clock(st: &State, ctx: Ctx, r: Rect, size: (f32, f32), corner: bool) -> Rect {
+    let (edge, screen, margin) = (st.cfg.bar.edge, (ctx.w, ctx.h), st.cfg.bar.distance);
+    let ((len, deep), s) = (edge.turn(size), edge.seat(screen, r));
+    // The time is what one reads last.
+    let at = match (corner, mirrored(st)) {
+        (true, false) => (edge.turn(screen).0 - margin - len).floor(),
+        (true, true) => margin,
+        (false, false) => s.end() - len,
+        (false, true) => s.at,
+    };
+    edge.place(screen, Seat { at, len, off: if corner { margin } else { s.off + (s.deep - deep) / 2.0 }, deep })
+}
 /// Keep an open panel where it is although its row has become wider or narrower.
 pub fn hold(st: &State, ctx: Ctx, places: &mut Vec<(Island, Rect)>, i: Island, x: f32) {
     let zone = |k: Island| st.cfg.bar.zone(k);
@@ -402,6 +416,27 @@ mod tests {
                 assert_eq!(with, islands(&st, &sh, &mut ctx, None));
                 st.cfg.pill.on_top = true;
             }
+        }
+    }
+    #[test]
+    fn the_clock_lets_go_of_its_island_and_runs_to_the_corner() {
+        for (edge, rtl) in [(Edge::Bottom, false), (Edge::Bottom, true), (Edge::Left, false), (Edge::Right, false)] {
+            let (mut ctx, mut st) = screen(1920.0, 1080.0);
+            (st.cfg.bar.edge, st.rtl) = (edge, rtl);
+            let sh = shared();
+            let (all, m) = (islands(&st, &sh, &mut ctx, None), st.cfg.bar.distance);
+            let was = all.iter().find(|p| p.0 == Island::Status).unwrap().1;
+            let size = bar::lone_size(&st, &sh, ctx);
+            assert!(size.0 <= was.w && size.1 <= was.h && size != (was.w, was.h), "{edge:?} {size:?} {was:?}");
+            let loose = lone_clock(&st, ctx, was, size, false);
+            assert!(was.inset(-0.1, -0.1).contains(loose.x, loose.y) && was.inset(-0.1, -0.1).contains(loose.right(), loose.bottom()), "{edge:?} {loose:?} {was:?}");
+            let r = lone_clock(&st, ctx, was, size, true);
+            assert!((r.bottom() - (1080.0 - m)).abs() <= 1.0, "{edge:?} {r:?}");
+            let side = if rtl || edge == Edge::Left { r.x - m } else { 1920.0 - m - r.right() };
+            assert!(side.abs() <= 1.0, "{edge:?} {r:?}");
+            // What opens in it stays in the corner too.
+            let open = lone_clock(&st, ctx, was, (384.0, 500.0), true);
+            assert!(open.x >= m - 1.0 && open.right() <= 1920.0 - m + 1.0 && (open.bottom() - (1080.0 - m)).abs() <= 1.0, "{edge:?} {open:?}");
         }
     }
     #[test]

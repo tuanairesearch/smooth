@@ -854,6 +854,8 @@ pub struct Status {
     pub two_lines: bool,
     /// A click on the clock opens the calendar, and not all that the pill has.
     pub calendar: bool,
+    /// While the bar is away, the clock stands in the corner by itself.
+    pub corner: bool,
     pub hidden: Vec<Symbol>,
     pub battery_percent: Percentage,
     /// A ring for the battery of each Bluetooth device that is connected.
@@ -1215,7 +1217,18 @@ impl Default for QuickCfg {
 }
 impl Default for Status {
     fn default() -> Self {
-        Self { seconds: false, date: DateShows::Day, two_lines: false, calendar: true, hidden: vec![], battery_percent: Percentage::Always, devices: false, keyboard: Shows::Auto, keyboard_pill: true }
+        Self {
+            seconds: false,
+            date: DateShows::Day,
+            two_lines: false,
+            calendar: true,
+            corner: false,
+            hidden: vec![],
+            battery_percent: Percentage::Always,
+            devices: false,
+            keyboard: Shows::Auto,
+            keyboard_pill: true,
+        }
     }
 }
 impl Default for PillCfg {
@@ -1469,6 +1482,10 @@ impl Config {
     /// Whether the pill stands at the top of the screen by itself. Only across from a bar that lies at the bottom.
     pub fn pill_up(&self) -> bool {
         self.pill.on_top && self.bar.edge == Edge::Bottom
+    }
+    /// Whether the clock stays when the bar leaves. From a bar at the top it would stand on the buttons of the windows.
+    pub fn clock_stays(&self) -> bool {
+        self.status.corner && self.bar.edge != Edge::Top
     }
     /// The edge an island is at.
     pub fn edge_of(&self, i: Island) -> Edge {

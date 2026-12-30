@@ -959,3 +959,4 @@ Point at the music to open the player = 指向音乐时打开播放器
 Repeat is off = 循环已关闭
 Everything repeats = 循环播放全部
 This song repeats = 单曲循环
+Clock in the corner while the bar is hidden = 任务栏隐藏时在角落显示时钟

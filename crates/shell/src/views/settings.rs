@@ -396,6 +396,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.date",
             "status.two_lines",
             "status.calendar",
+            "status.corner",
             "status.hidden",
             "status.battery_percent",
             "status.devices",
@@ -844,6 +845,9 @@ fn islands(l: &mut List) {
         l.toggle(tr("Date below the time"), "", cfg.status.two_lines, |c| c.status.two_lines ^= true);
     }
     l.pick(tr("A click on the clock opens"), "", picks!(cfg.status.calendar, status.calendar; tr("Home") => false, tr("Calendar") => true));
+    if cfg.bar.edge != Edge::Top {
+        l.toggle(tr("Clock in the corner while the bar is hidden"), "", cfg.status.corner, |c| c.status.corner ^= true);
+    }
     if cfg.weather.town.is_some() {
         symbol(l, tr("Weather"), Symbol::Weather);
     }

@@ -957,3 +957,4 @@ Point at the music to open the player = Открывать плеер при н�
 Repeat is off = Повтор выключен
 Everything repeats = Повторяется всё
 This song repeats = Повторяется эта песня
+Clock in the corner while the bar is hidden = Часы в углу, пока панель скрыта

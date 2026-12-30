@@ -959,3 +959,4 @@ Point at the music to open the player = 音楽にポインターを合わせて�
 Repeat is off = リピートはオフ
 Everything repeats = すべてリピート
 This song repeats = この曲をリピート
+Clock in the corner while the bar is hidden = バーが隠れている間は隅に時計を表示

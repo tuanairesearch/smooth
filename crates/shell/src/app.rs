@@ -803,7 +803,7 @@ impl App {
     /// Can one of these islands be seen on some screen? One that found no room there cannot. Next to a game it can, on
     /// another screen.
     fn shows(&self, which: impl Fn(Island) -> bool) -> bool {
-        self.visible && self.screens.iter().any(|s| s.side == Side::Here && s.bar.iter().any(|b| which(b.0)))
+        self.visible && self.screens.iter().any(|s| s.bar.iter().any(|b| which(b.0) && (s.side == Side::Here || s.has_clock() && b.0 == Island::Status)))
     }
     /// Start and stop whatever costs something, depending on what is on show.
     fn demand(&mut self) {
@@ -2684,18 +2684,22 @@ impl App {
             let kept = (up || self.st.cfg.home.pinned || self.st.loose || Instant::now() < self.draws_in) && !full;
             let own = panel.is_some() && self.panel().is_some_and(with_pill);
             let alone = own && (up || kept && s.side == Side::Pill);
+            // Nor does what is opened from a clock that stands in the corner call the bar.
+            let clock = s.has_clock() && s.lone_clock();
+            let of_the_clock = clock && matches!(self.panel(), Some(What::Calendar)) || clock && menu && self.of_the_clock(s);
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
-                used: called || panel == Some(false) && !shot && !alone || panel.is_none() && menu,
+                used: called || (panel == Some(false) && !shot && !alone || panel.is_none() && menu) && !of_the_clock,
                 middle: panel == Some(true) || cargo || s.card(&self.st).is_some() || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || kept || up && own || self.news(id, full),
             });
-            if s.side != side {
+            let clock = self.st.cfg.clock_stays() && away && !full && side != Side::Here && self.st.islands_on(id).any(|i| i == Island::Status);
+            if s.side != side || s.has_clock() != clock {
                 let from = self.along(&self.screens[n]);
-                if let Some(t) = self.screens[n].step_aside(&self.st, self.motion, side, from) {
+                if let Some(t) = self.screens[n].step_aside(&self.st, self.motion, side, clock, from) {
                     self.at(Tick::Centre, t);
                 }
                 self.dirty |= topic::CLOCK;
@@ -2704,6 +2708,16 @@ impl App {
                 self.after(Tick::Look, 400);
             }
         }
+        let lone: Vec<isize> = self.screens.iter().filter(|s| s.lone_clock()).map(|s| s.m.id).collect();
+        if lone != self.st.lone_clocks {
+            self.st.lone_clocks = lone;
+            self.dirty |= topic::CLOCK;
+        }
+    }
+    /// Was a menu opened at the clock in the corner?
+    fn of_the_clock(&self, s: &Overlay) -> bool {
+        let at = self.shown.menu.as_ref().filter(|p| p.monitor == s.m.id).map(|p| p.from.center_point());
+        at.zip(s.island(Island::Status)).is_some_and(|((x, y), r)| r.inset(-2.0, -2.0).contains(x, y))
     }
     /// Has the pill something to say that is worth coming out for? Over a video only the volume and the brightness are,
     /// unless notifications are wanted there too.

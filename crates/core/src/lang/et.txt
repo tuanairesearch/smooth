@@ -960,3 +960,4 @@ Point at the music to open the player = Osuta muusikale, et avada pleier
 Repeat is off = Kordamine on väljas
 Everything repeats = Kõike korratakse
 This song repeats = Seda lugu korratakse
+Clock in the corner while the bar is hidden = Kell nurgas, kui riba on peidus

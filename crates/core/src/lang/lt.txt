@@ -962,3 +962,4 @@ Point at the music to open the player = Rodykite į muziką, kad atsivertų grot
 Repeat is off = Kartojimas išjungtas
 Everything repeats = Kartojama viskas
 This song repeats = Kartojama ši daina
+Clock in the corner while the bar is hidden = Laikrodis kampe, kol juosta paslėpta

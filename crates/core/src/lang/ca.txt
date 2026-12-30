@@ -964,3 +964,4 @@ Point at the music to open the player = Assenyala la música per obrir el reprod
 Repeat is off = La repetició està desactivada
 Everything repeats = Es repeteix tot
 This song repeats = Es repeteix aquesta cançó
+Clock in the corner while the bar is hidden = Rellotge a la cantonada mentre la barra està amagada

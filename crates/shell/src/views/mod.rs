@@ -197,6 +197,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
             ("on".into(), said.0 + &said.1)
         }
         What::Island(I::Pill) => pill_key(st, monitor),
+        What::Island(I::Status) => ("Status".into(), st.lone_clocks.contains(&monitor).to_string()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),

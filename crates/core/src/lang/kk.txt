@@ -961,3 +961,4 @@ Point at the music to open the player = Ойнатқышты ашу үшін м�
 Repeat is off = Қайталау өшірулі
 Everything repeats = Барлығы қайталанады
 This song repeats = Осы ән қайталанады
+Clock in the corner while the bar is hidden = Тақта жасырын кезде бұрыштағы сағат

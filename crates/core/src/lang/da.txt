@@ -960,3 +960,4 @@ Point at the music to open the player = Peg på musikken for at åbne afspillere
 Repeat is off = Gentagelse er slået fra
 Everything repeats = Alt gentages
 This song repeats = Denne sang gentages
+Clock in the corner while the bar is hidden = Ur i hjørnet, mens linjen er skjult

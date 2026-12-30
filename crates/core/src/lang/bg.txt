@@ -963,3 +963,4 @@ Point at the music to open the player = Посочете музиката, за 
 Repeat is off = Повторението е изключено
 Everything repeats = Повтаря се всичко
 This song repeats = Повтаря се тази песен
+Clock in the corner while the bar is hidden = Часовник в ъгъла, докато лентата е скрита

@@ -963,3 +963,4 @@ Point at the music to open the player = Pokaži na glazbu za otvaranje reprodukt
 Repeat is off = Ponavljanje je isključeno
 Everything repeats = Ponavlja se sve
 This song repeats = Ponavlja se ova pjesma
+Clock in the corner while the bar is hidden = Sat u kutu dok je traka skrivena

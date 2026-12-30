@@ -962,3 +962,4 @@ Point at the music to open the player = Pointer la musique pour ouvrir le lecteu
 Repeat is off = La répétition est désactivée
 Everything repeats = Tout est répété
 This song repeats = Ce titre est répété
+Clock in the corner while the bar is hidden = Horloge dans le coin quand la barre est masquée

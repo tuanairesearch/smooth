@@ -160,6 +160,15 @@ pub enum Side {
     Gone,
 }
 
+/// Where the island of the clock is, which can stay without the bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stand {
+    Bar,
+    /// It has let go of the others, and waits for them to leave.
+    Loose,
+    Corner,
+}
+
 /// What decides about that.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Scene {
@@ -285,6 +294,13 @@ pub struct Overlay {
     up: bool,
     /// What was out of sight goes to its new place unseen.
     unseen: bool,
+    /// The clock is there without the bar, where it stands, and when it runs to the corner.
+    clock: bool,
+    stand: Stand,
+    run_at: Option<Instant>,
+    /// It is about to change its place in front of everyone, or while nobody sees it.
+    runs: bool,
+    leaps: bool,
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
     /// Every click on this screen ends up with us.
@@ -374,6 +390,11 @@ impl Overlay {
             strolls: false,
             up: st.cfg.pill_up(),
             unseen: false,
+            clock: false,
+            stand: Stand::Bar,
+            run_at: None,
+            runs: false,
+            leaps: false,
             kept_off: covered,
             covers: false,
             spared: 0,
@@ -391,7 +412,7 @@ impl Overlay {
     }
     /// Where the icon of an app rests, in pixels of the desktop.
     pub fn icon(&self, id: &str) -> Option<[i16; 4]> {
-        let bar = self.surface(Slot::Bar(Island::Apps)).filter(|_| self.side.shows(Island::Apps))?;
+        let bar = self.surface(Slot::Bar(Island::Apps)).filter(|_| self.shows(Island::Apps))?;
         let r = bar.page.out.sprites.iter().find(|s| s.key == id)?.r.offset(bar.rect.x, bar.rect.y);
         pixels(r, self.scale, (self.m.x, self.m.y))
     }
@@ -493,6 +514,21 @@ impl Overlay {
             self.reserve(st, true);
         }
     }
+    /// Can this island be seen now?
+    pub fn shows(&self, i: Island) -> bool {
+        self.side.shows(i) || self.clock && i == Island::Status
+    }
+    /// Is the clock here without the rest of the bar?
+    pub fn has_clock(&self) -> bool {
+        self.clock
+    }
+    /// Does its island only show the time?
+    pub fn lone_clock(&self) -> bool {
+        self.stand != Stand::Bar
+    }
+    fn empty(&self) -> bool {
+        self.side == Side::Gone && !self.clock
+    }
     /// The part of the monitor the bar needs, down to the edge: `left, top, right, bottom`.
     pub fn area(&self, st: &State) -> (i32, i32, i32, i32) {
         let r = strip_rect(&self.m, self.edge, ((st.cfg.bar.distance + views::bar::PILL_H) * self.scale).round() as i32);
@@ -556,8 +592,8 @@ impl Overlay {
             }
         }
         // Islands that are leaving stay as they are.
-        if self.side != Side::Gone {
-            for (i, s) in &self.bar {
+        if !self.empty() {
+            for (i, s) in self.bar.iter().filter(|b| self.side != Side::Gone || self.shows(b.0)) {
                 // A panel, a message that reaches out of the strip and what hangs on the pointer have glass of their own.
                 let flat = st.cfg.edge_of(*i) == self.edge && matches!(s.what, What::Island(_)) && self.edge.turn((s.rect.w, s.rect.h)).1 <= views::bar::PILL_H && held != Some(*i);
                 s.glass.bare(whole && flat, time)?;
@@ -569,7 +605,7 @@ impl Overlay {
     /// Leave a thin line where the bar went, or take it away. The window stays with it.
     fn trace(&mut self, st: &State, motion: Motion) -> Result<()> {
         let (wanted, time) = (st.cfg.bar.line && !self.kept_off, motion.popover());
-        if self.side == Side::Gone {
+        if self.empty() {
             if !wanted {
                 self.hide_at = self.hide_at.or((!self.out).then(|| Instant::now() + time));
             } else if self.out {
@@ -625,6 +661,22 @@ impl Overlay {
                 p.1 = edge.slide(p.1, layout::alone(st, self.ctx, edge.turn((p.1.w, p.1.h)).0));
             }
         }
+        if self.stand != Stand::Bar {
+            let size = grown.filter(|g| g.0 == Island::Status).map_or_else(|| views::bar::lone_size(st, &sh, self.ctx), |g| g.1);
+            let mut clock = None;
+            if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Status) {
+                p.1 = layout::lone_clock(st, self.ctx, p.1, size, self.stand == Stand::Corner);
+                clock = Some(p.1).filter(|_| self.stand == Stand::Corner);
+            }
+            // A pill that comes out at the same end stops before it.
+            if let Some((c, p)) = clock.zip(places.iter_mut().find(|p| p.0 == Island::Pill && self.alone)) {
+                let (c, s) = (edge.seat((self.ctx.w, self.ctx.h), c), edge.seat((self.ctx.w, self.ctx.h), p.1));
+                if s.end() + layout::GAP > c.at && c.end() + layout::GAP > s.at {
+                    let at = if layout::mirrored(st) { c.end() + layout::GAP } else { c.at - layout::GAP - s.len };
+                    p.1 = edge.slide(p.1, at);
+                }
+            }
+        }
         let held = shown.held.filter(|h| h.0 == self.m.id).map(|h| (h.1, h.2));
         if let Some((i, at)) = held {
             if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
@@ -643,9 +695,9 @@ impl Overlay {
         let grow = edge.anchor();
         let foot = |r: Rect, at: (f32, f32)| (r.x + r.w * at.0, r.y + r.h * at.1);
         // Beside an upright bar a panel comes out of its island and goes back into it.
-        let (side, scale) = (self.side, self.scale);
+        let (side, clock, scale) = (self.side, self.clock, self.scale);
         let source = |w: &What, bar: &[(Island, Surface)]| {
-            let i = panel_owner(w).filter(|i| edge.upright() && *w != What::Start && side.shows(*i))?;
+            let i = panel_owner(w).filter(|i| edge.upright() && *w != What::Start && (side.shows(*i) || clock && *i == Island::Status))?;
             let r = bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)?;
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
         };
@@ -655,6 +707,7 @@ impl Overlay {
         let first = self.bar.is_empty();
         let unseen = std::mem::take(&mut self.unseen);
         let strolls = std::mem::take(&mut self.strolls);
+        let (runs, leaps) = (std::mem::take(&mut self.runs), std::mem::take(&mut self.leaps));
 
         // One island that cannot be painted must not take the others with it: each one stays known, or it could never be
         // taken away again. The first thing that went wrong is told at the end.
@@ -676,8 +729,8 @@ impl Overlay {
                     shut |= !matches!(s.what, What::Island(_)) && matches!(what, What::Island(_));
                     // Growing swings a little, going back does not.
                     let spring = match panel {
-                        _ if held || unseen => None,
-                        _ if strolls && *i == Island::Pill => motion.stroll(),
+                        _ if held || unseen || leaps && *i == Island::Status => None,
+                        _ if strolls && *i == Island::Pill || runs && *i == Island::Status => motion.stroll(),
                         None if r.w <= s.rect.w && r.h <= s.rect.h => motion.retreat(),
                         _ => motion.panel(),
                     };
@@ -692,6 +745,12 @@ impl Overlay {
                             if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == *i) {
                                 self.bars.Children()?.Remove(&c.visual)?;
                                 self.bars.Children()?.InsertAtTop(&c.visual)?;
+                            }
+                        }
+                        if runs && *i == Island::Status && self.stand == Stand::Corner {
+                            // It sets out with a jump.
+                            if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == *i) {
+                                smooth_compose::play::hop(&c.visual.cast()?, edge.inward((12.0 * scale).round()), motion.hop())?;
                             }
                         }
                         if *i == Island::Apps {
@@ -712,10 +771,10 @@ impl Overlay {
                         Ok((s, c))
                     };
                     let enter = |s: &Surface, c: &Carrier| -> Result<()> {
-                        if first || slides || !self.side.shows(*i) {
+                        if first || slides || !self.shows(*i) {
                             c.stow()?;
                             s.glass.show()?;
-                            if !first && self.side.shows(*i) {
+                            if !first && self.shows(*i) {
                                 c.enter(self.away(st, *i, *r, 0.0, 0.5), motion.emerge(0.4), motion.content_out(), motion.content_out())?;
                             }
                             return Ok(());
@@ -751,7 +810,7 @@ impl Overlay {
         self.trace(st, motion)?;
         self.feel(st)?;
         if first {
-            self.carry(st, motion, None, Duration::ZERO, |i| self.side.shows(i).then_some(true));
+            self.carry(st, motion, None, Duration::ZERO, |i| self.shows(i).then_some(true));
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
 
@@ -1055,12 +1114,12 @@ impl Overlay {
             let r = self.band_place(st, 0.0);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.0, b.1.rect)).collect();
+        let resting: Vec<Rect> = self.bar.iter().filter(|b| self.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| self.to_the_edge(st, b.0, b.1.rect)).collect();
         for r in resting {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.note, &self.menu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.note, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(st, &s.what, (s.rect.w, s.rect.h)) * k) as i32));
         }
@@ -1081,6 +1140,10 @@ impl Overlay {
     fn to_the_edge(&self, st: &State, i: Island, r: Rect) -> Rect {
         let (screen, margin) = ((self.ctx.w, self.ctx.h), st.cfg.bar.distance + 1.0);
         let own = st.cfg.edge_of(i);
+        if i == Island::Status && self.clock {
+            // Next to it the edge calls the bar, as everywhere.
+            return r;
+        }
         if own != self.edge {
             let s = own.seat(screen, r);
             return own.place(screen, Seat { off: 0.0, deep: s.off + s.deep / 2.0, ..s });
@@ -1170,7 +1233,7 @@ impl Overlay {
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
         let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop, Slot::Note];
         // An open panel covers its neighbours.
-        let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
+        let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
         slots.into_iter().find_map(|s| {
             let f = self.surface(s)?;
@@ -1239,7 +1302,7 @@ impl Overlay {
         }
     }
     pub fn has_wave(&self) -> bool {
-        self.bar.iter().any(|b| self.side.shows(b.0) && b.1.page.has_wave())
+        self.bar.iter().any(|b| self.shows(b.0) && b.1.page.has_wave())
     }
 
     /// Where an island goes to be over the edge of the screen, `pull` pixels to the side. A pill that lies on an upright bar
@@ -1256,7 +1319,7 @@ impl Overlay {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let x = from.unwrap_or(self.edge.turn((self.ctx.w, self.ctx.h)).0 / 2.0);
         // The pill alone comes out from below itself.
-        let own = |i: Island| self.alone || st.cfg.edge_of(i) != self.edge;
+        let own = |i: Island| self.alone || st.cfg.edge_of(i) != self.edge || i == Island::Status && self.stand == Stand::Corner;
         let far = |i: Island, s: Seat| if own(i) { 0.0 } else { (s.at - x).max(x - s.end()).max(0.0) };
         let list: Vec<_> = self.bar.iter().filter_map(|(i, s)| Some((*i, s, &self.carriers.iter().find(|c| c.0 == *i)?.1, which(*i)?))).collect();
         let (first, last) = list.iter().map(|l| far(l.0, self.seat(l.1.rect))).fold((f32::MAX, 0.0f32), |a, f| (a.0.min(f), a.1.max(f)));
@@ -1292,58 +1355,86 @@ impl Overlay {
         longest + leap.max(motion.sinking())
     }
 
-    /// Step aside, or come back. `from`: where along the bar the pointer is, if it is on this screen.
-    /// Returns when `centre` wants to be called.
-    pub fn step_aside(&mut self, st: &State, motion: Motion, side: Side, from: Option<f32>) -> Option<Instant> {
+    /// Step aside, or come back. `clock`: that stays without the bar. `from`: where along the bar the pointer is, if it is on
+    /// this screen. Returns when `centre` wants to be called.
+    pub fn step_aside(&mut self, st: &State, motion: Motion, side: Side, clock: bool, from: Option<f32>) -> Option<Instant> {
+        let (empty, had) = (self.empty(), self.shows(Island::Status));
         let was = std::mem::replace(&mut self.side, side);
-        if was == side {
-            return self.centre_at;
+        let before = std::mem::replace(&mut self.clock, clock);
+        if was == side && before == clock {
+            return self.next_move();
         }
-        self.centre_at = None;
+        self.run_at = None;
+        let stand = match self.stand {
+            _ if side == Side::Here => Stand::Bar,
+            // It goes from where it is.
+            s if !clock => s,
+            Stand::Bar if had => Stand::Loose,
+            _ => Stand::Corner,
+        };
+        if std::mem::replace(&mut self.stand, stand) != stand {
+            (self.runs, self.leaps) = (had && stand != Stand::Loose, !had);
+        }
+        if was != side {
+            self.centre_at = None;
+        }
         let mut wait = Duration::ZERO;
         let stays = was.shows(Island::Pill) && side.shows(Island::Pill);
         if st.cfg.pill_up() {
             // Its place is the same with the bar and without.
             self.alone = false;
-        } else if stays && side == Side::Here && self.alone {
+        } else if stays && was != side && side == Side::Here && self.alone {
             // The pill makes room before the others come.
             (self.alone, self.strolls) = (false, true);
             if self.off_centre(st) {
                 wait = motion.strolled();
             }
-        } else if !stays && side.shows(Island::Pill) {
+        } else if !stays && was != side && side.shows(Island::Pill) {
             let alone = side == Side::Pill;
             self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
             self.alone = alone;
         }
-        let time = self.carry(st, motion, from, wait, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
-        if stays && side == Side::Pill && !self.alone && !st.cfg.pill_up() {
+        let shown = |i: Island| if i == Island::Status { had } else { was.shows(i) };
+        let time = self.carry(st, motion, from, wait, |i| Some(self.shows(i)).filter(|on| *on != shown(i)));
+        if stays && was != side && side == Side::Pill && !self.alone && !st.cfg.pill_up() {
             self.centre_at = Some(Instant::now() + time);
         }
-        if side == Side::Gone {
+        if self.stand == Stand::Loose {
+            // The others are as good as gone by then.
+            self.run_at = Some(Instant::now() + time.mul_f32(0.75));
+        }
+        if self.empty() {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
             if !self.kept_off {
                 self.lift_up(self.input);
             }
-        } else if was == Side::Gone {
+        } else if empty {
             self.wake();
         }
         self.mask(st);
-        self.centre_at
+        self.next_move()
     }
-    /// The others have left, so the pill takes the middle. Returns when to ask again, if it is too early.
+    fn next_move(&self) -> Option<Instant> {
+        [self.centre_at, self.run_at].into_iter().flatten().min()
+    }
+    /// The others have left, so the pill takes the middle, and the clock the corner. Returns when to ask again, if it is too
+    /// early.
     pub fn centre(&mut self, now: Instant) -> Option<Instant> {
+        if self.run_at.is_some_and(|t| now >= t) {
+            self.run_at = None;
+            (self.stand, self.runs) = (Stand::Corner, true);
+        }
         if self.centre_at.is_some_and(|t| now >= t) {
             if self.surface(Slot::Bar(Island::Pill)).is_some_and(|s| !matches!(s.what, What::Island(_))) {
                 // Not with something open in it: that would run away from whoever is using it.
                 self.centre_at = Some(now + Duration::from_millis(200));
-                return self.centre_at;
+                return self.next_move();
             }
             self.centre_at = None;
             (self.alone, self.strolls) = (true, true);
         }
-        self.centre_at
+        self.next_move()
     }
     /// Is the place of the pill in the bar another one than the one it has alone?
     fn off_centre(&self, st: &State) -> bool {
@@ -1465,7 +1556,7 @@ impl Overlay {
         let (b, at) = (&f.picture, f.at);
         let time = motion.flight();
         let k = self.scale;
-        let pill = self.surface(Slot::Bar(Island::Pill)).filter(|s| !time.is_zero() && self.side.shows(Island::Pill) && matches!(s.what, What::Island(_)))?.rect;
+        let pill = self.surface(Slot::Bar(Island::Pill)).filter(|s| !time.is_zero() && self.shows(Island::Pill) && matches!(s.what, What::Island(_)))?.rect;
         let place = views::bar::shot_place(st)?;
         let to = px(if st.rtl { place.mirror(pill.w) } else { place }.offset(pill.x, pill.y), k);
         // As large as the pointer can hold, and all of it on the screen.
@@ -1480,7 +1571,7 @@ impl Overlay {
     }
     /// Something has landed in an island: it gives way for a moment.
     pub fn land(&self, i: Island, motion: Motion) {
-        if let Some(s) = self.surface(Slot::Bar(i)).filter(|_| !motion.reduced && self.side.shows(i)) {
+        if let Some(s) = self.surface(Slot::Bar(i)).filter(|_| !motion.reduced && self.shows(i)) {
             let _ = s.glass.press(true, None).and_then(|_| s.glass.press(false, motion.bounce()));
         }
     }

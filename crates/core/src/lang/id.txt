@@ -959,3 +959,4 @@ Point at the music to open the player = Arahkan ke musik untuk membuka pemutar
 Repeat is off = Pengulangan mati
 Everything repeats = Semua diulang
 This song repeats = Lagu ini diulang
+Clock in the corner while the bar is hidden = Jam di sudut saat bilah tersembunyi

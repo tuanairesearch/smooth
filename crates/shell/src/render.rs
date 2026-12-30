@@ -144,6 +144,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        // What stays of it in the corner.
+        "bar-clock" => {
+            st.lone_clocks = vec![1, 0];
+            return Some(vec![]);
+        }
         "bar-squares" => {
             st.cfg.bar.start_button = StartButton::Squares;
             return Some(vec![]);
@@ -919,6 +924,10 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
         None => {
             let panel = open.map(|w| Panel { what: w.clone(), monitor: ctx.monitor, from: source(st, sh, ctx, w) });
             all = overlay::arrange(st, sh, &mut ctx, panel.as_ref(), None);
+            if st.lone_clocks.contains(&ctx.monitor) {
+                all.retain(|p| p.0 == Island::Status);
+                all.iter_mut().for_each(|p| p.1 = layout::lone_clock(st, ctx, p.1, views::bar::lone_size(st, sh, ctx), true));
+            }
             beside = panel.map(|p| (overlay::place_of(st, sh, ctx, &p, None), p.what));
             let far = all.iter().map(|a| a.1).chain(beside.iter().map(|b| b.0)).map(|r| edge.seat(screen, r).far()).fold(90.0, f32::max);
             edge.turn((edge.turn(screen).0, far + 40.0))

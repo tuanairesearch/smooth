@@ -962,3 +962,4 @@ Point at the music to open the player = Pokažite na glasbo, da odprete predvaja
 Repeat is off = Ponavljanje je izklopljeno
 Everything repeats = Ponavlja se vse
 This song repeats = Ponavlja se ta skladba
+Clock in the corner while the bar is hidden = Ura v kotu, ko je vrstica skrita

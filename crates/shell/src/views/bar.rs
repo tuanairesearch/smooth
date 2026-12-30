@@ -41,6 +41,8 @@ struct Flow<'u, 'a, 'p> {
     x: f32,
     h: f32,
     down: bool,
+    /// Only the time, of all that is around it.
+    lone: bool,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     /// An island that runs down is as wide as others are high, so texts have a line each.
@@ -51,7 +53,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
             Island::Pill => pill_height(st, ctx.monitor) + swell(st, sh, ctx),
             _ => H,
         };
-        Flow { ui, sh, c: st.pal, x: 0.0, h, down }
+        Flow { ui, sh, c: st.pal, x: 0.0, h, down, lone: false }
     }
     fn size(&self) -> (f32, f32) {
         if self.down {
@@ -113,15 +115,29 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     island(&mut f, st, ctx, i);
     f.size()
 }
+/// How thick the clock is where it stands by itself.
+const LONE_H: f32 = 32.0;
+/// Lay out the clock without the rest of its island. It is as far from the end as there, so the time can stay where it is.
+fn lone_clock(mut f: Flow, st: &State, ctx: Ctx) -> (f32, f32) {
+    f.lone = true;
+    if !f.down {
+        f.h = LONE_H;
+    }
+    island(&mut f, st, ctx, Island::Status);
+    f.size()
+}
+pub fn lone_size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
+    lone_clock(Flow::new(None, sh, st, ctx, Island::Status), st, ctx)
+}
 /// How much of an upright bar the pill keeps, whatever it says and however large it is for that.
 pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true, lone: false };
     brief(&mut f, st, st.pill_rest());
     f.x.ceil()
 }
 /// How wide the pill is when it lies, also while it does not.
 pub fn pill_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false, lone: false };
     pill(&mut f, st, ctx);
     f.x.ceil()
 }
@@ -158,7 +174,12 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
     }
-    island(&mut Flow::new(Some(ui), sh, st, ctx, i), st, ctx, i);
+    let mut f = Flow::new(Some(ui), sh, st, ctx, i);
+    if i == Island::Status && st.lone_clocks.contains(&ctx.monitor) {
+        lone_clock(f, st, ctx);
+    } else {
+        island(&mut f, st, ctx, i);
+    }
 }
 
 /// The meters, which need no new picture while what they say stays the same.
@@ -654,21 +675,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     s.tip = tip;
                 }
             };
-            if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather)) {
+            if let Some(w) = st.weather.as_ref().filter(|_| !f.lone && st.cfg.status.shows(Symbol::Weather)) {
                 chunk(f, tr("Weather"), degrees(st, w.temp), None, Act::Toggle(What::Weather), &mut |f| {
                     f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
                     f.step(5.0);
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
-            if let Some(l) = st.keyboard.layout() {
+            if let Some(l) = st.keyboard.layout().filter(|_| !f.lone) {
                 chunk(f, tr("Keyboard language"), l.name.clone(), Some(l.name.clone()), Act::Open(What::Menu(Menu::Keyboard)), &mut |f| {
                     // As wide as the widest of them, so that the clock stays where it is.
                     let widest = st.keyboard.layouts.iter().map(|l| l.short.as_str()).max_by(|a, b| f.wide(a, 12.5, 600).total_cmp(&f.wide(b, 12.5, 600)));
                     f.sized(st.keyboard.sign.unwrap_or(&l.short), widest.unwrap_or(""), 12.5, 600, c.dim);
                 });
             }
-            let rings = if st.cfg.status.devices { rings(&st.net.devices) } else { vec![] };
+            let rings = if st.cfg.status.devices && !f.lone { rings(&st.net.devices) } else { vec![] };
             if !rings.is_empty() {
                 let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
                 chunk(f, "Bluetooth", words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
@@ -682,7 +703,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     }
                 });
             }
-            let shown = symbols(st);
+            let shown = if f.lone { vec![] } else { symbols(st) };
             if !shown.is_empty() {
                 let words = status(st);
                 chunk(f, tr("Quick settings"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
@@ -716,7 +737,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 });
             }
             // All of a date in numbers is too long for an upright bar.
-            let date = st.bar_date(if f.down && st.cfg.status.date != DateShows::Off { DateShows::Day } else { st.cfg.status.date });
+            let date = st.bar_date(match st.cfg.status.date {
+                _ if f.lone => DateShows::Off,
+                DateShows::Off => DateShows::Off,
+                _ if f.down => DateShows::Day,
+                d => d,
+            });
             // With everything hidden there would be no island left to click on.
             let clock = st.cfg.status.shows(Symbol::Clock) || date.is_empty() && f.x == 6.0;
             if !clock && date.is_empty() {
@@ -736,7 +762,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 if st.cfg.status.two_lines && !date.is_empty() {
                     let w = f.wide(&date, 11.0, 400).max(f.wide(&time, 12.5, 600)).max(f.wide(&like, 12.5, 600)).ceil() + 1.0;
                     return f.add(w, |ui, r| {
-                        ui.center(&time, rect(r.x, r.cy() - 16.0, r.w, 17.0), 12.5, 600, c.text);
+                        ui.out.pieces.push(Piece { r: rect(r.x, r.cy() - 16.0, r.w, 17.0), shows: Bit::Time { small: true } });
                         ui.center(&date, rect(r.x, r.cy() + 1.0, r.w, 14.0), 11.0, 400, c.dim);
                     });
                 }
@@ -744,7 +770,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&date, 13.0, 400, c.dim);
                     f.gap(7.0);
                 }
-                f.sized(&time, &like, 13.5, 600, c.text);
+                let w = f.wide(&time, 13.5, 600).max(f.wide(&like, 13.5, 600)).ceil() + 1.0;
+                f.add(w, |ui, r| ui.out.pieces.push(Piece { r: r.center(w, 20.0), shows: Bit::Time { small: false } }));
             });
             f.gap(6.0);
             return;
@@ -1283,6 +1310,7 @@ pub fn piece_look(st: &State, shows: &Bit) -> String {
         Bit::Words(s) => s.clone(),
         Bit::Timer { chip } => format!("{chip}{:?}", st.timer.as_ref().map(|t| (t.paused.is_some(), t.focus))),
         Bit::Next(start) => until(st, *start),
+        Bit::Time { small } => small.to_string(),
         Bit::Agents => format!("{:?}", st.busy_agents().first().map(|a| (a.id.as_str(), a.phase.waits()))),
     }
 }
@@ -1312,6 +1340,14 @@ pub fn piece(ui: &mut Ui, shows: &Bit) {
             ui.p.icon(glyph, ring, if *chip { 9.0 } else { 11.0 }, c.dim);
             let x = ring.right() + if *chip { 7.0 } else { 10.0 };
             ui.text(&time, rect(x, r.y, r.w - x, r.h), size, 600, if *chip && t.paused.is_some() { c.dim } else { c.text });
+        }
+        Bit::Time { small: true } => ui.center(&st.bar_clock(st.now), r, 12.5, 600, ui.c.text),
+        Bit::Time { small: false } => {
+            // In one line with the date, which is a little smaller.
+            let time = st.bar_clock(st.now);
+            let sh = ui.p.shared();
+            let up = sh.baseline(&time, 13.5, 600) - sh.baseline("0", 13.0, 400);
+            ui.text(&time, r.offset(0.0, -up), 13.5, 600, ui.c.text);
         }
         Bit::Next(start) => {
             let c = ui.c;
@@ -1447,7 +1483,7 @@ fn pill(f: &mut Flow, st: &State, ctx: Ctx) {
     if !matches!(now, Pill::Volume | Pill::Light | Pill::Keyboard | Pill::Hint) {
         return stays(f, st, ctx, now, &signs);
     }
-    let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false };
+    let mut below = Flow { ui: None, sh: f.sh, c: f.c, x: 0.0, h: f.h, down: false, lone: false };
     stays(&mut below, st, ctx, st.pill_below(ctx.monitor), &signs);
     // It only takes the middle: what goes on keeps its places at both ends.
     if let Some(first) = signs.first() {
@@ -1933,6 +1969,33 @@ pub fn code(ui: &mut Ui) {
 mod tests {
     fn plain() -> smooth_platform::util::SystemLook {
         smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
+    }
+    #[test]
+    fn the_clock_lets_go_without_the_time_moving() {
+        use super::*;
+        let easel = crate::ui::tests::Easel::new();
+        let mut st = crate::ui::tests::state();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 2560.0, h: 1440.0 };
+        for (rtl, seconds) in [(false, false), (false, true), (true, false)] {
+            (st.rtl, st.cfg.status.seconds) = (rtl, seconds);
+            let look = |st: &State, r: Rect, lone: bool| {
+                let mut size = (0.0, 0.0);
+                easel.draw(st, ctx, (10.0, 10.0), |ui| size = if lone { lone_size(st, ui.p.shared(), ctx) } else { super::size(st, ui.p.shared(), ctx, Island::Status) });
+                let r = if lone { crate::layout::lone_clock(st, ctx, r, size, false) } else { rect(r.x, r.y, size.0, size.1) };
+                let out = easel.draw(st, ctx, (r.w, r.h), |ui| draw(ui, Island::Status));
+                let [time] = &out.pieces[..] else { panic!("one time, and not {}", out.pieces.len()) };
+                (r, time.r.offset(r.x, r.y), out.spots.len())
+            };
+            st.lone_clocks = vec![];
+            let (island, time, buttons) = look(&st, rect(900.0, 1389.0, 0.0, 0.0), false);
+            // Only on its own screen.
+            st.lone_clocks = vec![2];
+            assert_eq!(look(&st, island, false).2, buttons);
+            st.lone_clocks = vec![1];
+            let (r, alone, left) = look(&st, island, true);
+            assert!((alone.x - time.x).abs() < 1.1 && (alone.cy() - time.cy()).abs() < 0.6 && alone.w == time.w, "{time:?} {alone:?}");
+            assert!(left == 1 && buttons > 1 && r.w < island.w / 2.0 && r.h < island.h);
+        }
     }
     #[test]
     fn what_goes_on_keeps_its_place_while_something_else_is_said() {

@@ -961,3 +961,4 @@ Point at the music to open the player = Đưa chuột vào nhạc để mở tr�
 Repeat is off = Đang tắt lặp lại
 Everything repeats = Lặp lại tất cả
 This song repeats = Lặp lại bài này
+Clock in the corner while the bar is hidden = Đồng hồ ở góc khi thanh đang ẩn
