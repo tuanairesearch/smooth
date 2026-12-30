@@ -117,6 +117,13 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 /// How thick the clock is where it stands by itself.
 const LONE_H: f32 = 32.0;
+pub fn lone_deep(st: &State) -> f32 {
+    if st.cfg.bar.edge.upright() {
+        H
+    } else {
+        LONE_H
+    }
+}
 /// Lay out the clock without the rest of its island. It is as far from the end as there, so the time can stay where it is.
 fn lone_clock(mut f: Flow, st: &State, ctx: Ctx) -> (f32, f32) {
     f.lone = true;

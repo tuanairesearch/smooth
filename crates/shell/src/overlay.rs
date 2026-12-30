@@ -541,12 +541,15 @@ impl Overlay {
 
     /// The bar is one piece now. What is full screen has nothing of the kind next to it.
     fn whole(&self, st: &State) -> bool {
-        let wanted = match st.cfg.bar.backing {
+        self.backed(st) && self.side == Side::Here
+    }
+    /// Would it be, if it were here?
+    fn backed(&self, st: &State) -> bool {
+        match st.cfg.bar.backing {
             Backing::Off => false,
             Backing::Filled => self.filled,
             Backing::Always => !self.kept_off,
-        };
-        wanted && self.side == Side::Here
+        }
     }
     /// All that is kept free for the bar, in pixels: exactly as deep as `reserve` has it, or a line of the desktop would show.
     /// `over`: so much larger on all sides but the one towards the windows.
@@ -685,9 +688,11 @@ impl Overlay {
             }
         }
         self.depth = layout::strip(st);
-        if self.whole(st) {
+        // The clock that stays behind keeps the height it had there.
+        let (whole, lone) = (self.whole(st), self.lone_clock() && self.backed(st));
+        if whole || lone {
             let (x, y) = edge.inward(-layout::sink(st));
-            for (_, r) in places.iter_mut().filter(|p| st.cfg.edge_of(p.0) == edge && (edge.upright() || p.1.h <= views::bar::PILL_H)) {
+            for (_, r) in places.iter_mut().filter(|p| (whole || p.0 == Island::Status) && st.cfg.edge_of(p.0) == edge && (edge.upright() || p.1.h <= views::bar::PILL_H)) {
                 *r = r.offset(x, y);
             }
         }
@@ -745,12 +750,6 @@ impl Overlay {
                             if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == *i) {
                                 self.bars.Children()?.Remove(&c.visual)?;
                                 self.bars.Children()?.InsertAtTop(&c.visual)?;
-                            }
-                        }
-                        if runs && *i == Island::Status && self.stand == Stand::Corner {
-                            // It sets out with a jump.
-                            if let Some((_, c)) = self.carriers.iter().find(|c| c.0 == *i) {
-                                smooth_compose::play::hop(&c.visual.cast()?, edge.inward((12.0 * scale).round()), motion.hop())?;
                             }
                         }
                         if *i == Island::Apps {

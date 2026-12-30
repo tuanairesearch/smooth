@@ -201,7 +201,8 @@ pub fn alone(st: &State, ctx: Ctx, len: f32) -> f32 {
     }
 }
 /// Where the clock goes that stays without the bar: first it only lets go of its island at `r`, and the time does not move.
-/// Then it runs to the end of the edge, in the `corner` of the screen. `size` is that of the clock, or of what is open in it.
+/// Then it runs along the edge to its end, in the `corner` of the screen, and stays as far from the edge as it was in the bar.
+/// `size` is that of the clock, or of what is open in it.
 pub fn lone_clock(st: &State, ctx: Ctx, r: Rect, size: (f32, f32), corner: bool) -> Rect {
     let (edge, screen, margin) = (st.cfg.bar.edge, (ctx.w, ctx.h), st.cfg.bar.distance);
     let ((len, deep), s) = (edge.turn(size), edge.seat(screen, r));
@@ -212,7 +213,7 @@ pub fn lone_clock(st: &State, ctx: Ctx, r: Rect, size: (f32, f32), corner: bool)
         (false, false) => s.end() - len,
         (false, true) => s.at,
     };
-    edge.place(screen, Seat { at, len, off: if corner { margin } else { s.off + (s.deep - deep) / 2.0 }, deep })
+    edge.place(screen, Seat { at, len, off: margin + (bar::PILL_H - bar::lone_deep(st)) / 2.0, deep })
 }
 /// Keep an open panel where it is although its row has become wider or narrower.
 pub fn hold(st: &State, ctx: Ctx, places: &mut Vec<(Island, Rect)>, i: Island, x: f32) {
@@ -431,12 +432,14 @@ mod tests {
             let loose = lone_clock(&st, ctx, was, size, false);
             assert!(was.inset(-0.1, -0.1).contains(loose.x, loose.y) && was.inset(-0.1, -0.1).contains(loose.right(), loose.bottom()), "{edge:?} {loose:?} {was:?}");
             let r = lone_clock(&st, ctx, was, size, true);
-            assert!((r.bottom() - (1080.0 - m)).abs() <= 1.0, "{edge:?} {r:?}");
-            let side = if rtl || edge == Edge::Left { r.x - m } else { 1920.0 - m - r.right() };
-            assert!(side.abs() <= 1.0, "{edge:?} {r:?}");
+            let seat = |r: Rect| edge.seat((1920.0, 1080.0), r);
+            // Only along the edge, and not towards it or away from it.
+            assert_eq!((seat(r).off, seat(r).deep), (seat(loose).off, seat(loose).deep), "{edge:?}");
+            let end = if rtl { r.x - m } else { edge.turn((1920.0, 1080.0)).0 - m - seat(r).end() };
+            assert!(end.abs() <= 1.0, "{edge:?} {r:?}");
             // What opens in it stays in the corner too.
             let open = lone_clock(&st, ctx, was, (384.0, 500.0), true);
-            assert!(open.x >= m - 1.0 && open.right() <= 1920.0 - m + 1.0 && (open.bottom() - (1080.0 - m)).abs() <= 1.0, "{edge:?} {open:?}");
+            assert!(open.x >= m - 1.0 && open.right() <= 1920.0 - m + 1.0 && (open.bottom() - r.bottom()).abs() <= 1.0, "{edge:?} {open:?}");
         }
     }
     #[test]
