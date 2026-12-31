@@ -871,6 +871,8 @@ mod tests {
     fn the_months_of_the_calendar_hang_together() {
         let easel = Easel::new();
         let mut st = state();
+        // Not at the end of a month, where the next day is on another leaf.
+        st.day = Date { d: 15, ..st.day };
         let ctx = screen(1080.0);
         let mut leaf = |days: i64| {
             st.day = st.day.add(days);

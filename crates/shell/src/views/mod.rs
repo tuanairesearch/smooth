@@ -357,7 +357,7 @@ mod tests {
         assert_eq!(change(&start, &key(&st, &What::Start, 0)), Change::InPlace);
         // From the pins to all apps only the list goes aside, and comes back from the other side.
         assert_eq!((side(&st, &What::Start), side(&st, &What::Home)), (-1.0, 0.0));
-        st.apps = vec![Default::default()].into();
+        st.apps = vec![Default::default()];
         st.all_apps = true;
         assert_eq!((change(&start, &key(&st, &What::Start, 0)), side(&st, &What::Start)), (Change::Content, 1.0));
         assert_eq!(change(&key(&st, &What::Quick(Quick::Main), 0), &key(&st, &What::Quick(Quick::Wifi), 0)), Change::Page);

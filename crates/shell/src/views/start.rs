@@ -746,7 +746,7 @@ mod tests {
     fn all_apps_have_a_page_of_their_own() {
         let mut st = state(Config::default());
         let app = |i: usize| smooth_platform::apps::App { id: format!("app{i}"), name: format!("App {i}"), ..Default::default() };
-        st.apps = (0..60).map(app).collect::<Vec<_>>().into();
+        st.apps = (0..60).map(app).collect();
         st.taskbar_pins = (0..20).map(|i| format!("app{i}")).collect();
         let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
         let (pins, short) = (size(&st, ctx), list_height(&st));
@@ -790,9 +790,9 @@ mod tests {
             assert!(FRAME + rows as f32 * TILE + files_height(files) <= h - margins(&st) || rows == 1 && files == 0);
             // Another page is never another size.
             let first = height(&st, h);
-            (st.all_apps, st.apps) = (true, vec![Default::default()].into());
+            (st.all_apps, st.apps) = (true, vec![Default::default()]);
             assert_eq!(height(&st, h), first);
-            (st.all_apps, st.apps) = (false, vec![].into());
+            (st.all_apps, st.apps) = (false, vec![]);
         }
         // Without pins there is only as much as there is to see, and nothing to pull.
         st.cfg.search.pinned = false;

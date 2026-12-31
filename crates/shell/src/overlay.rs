@@ -669,7 +669,7 @@ impl Overlay {
             let mut clock = None;
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Status) {
                 p.1 = layout::lone_clock(st, self.ctx, p.1, size, self.stand == Stand::Corner);
-                clock = Some(p.1).filter(|_| self.stand == Stand::Corner);
+                clock = (self.stand == Stand::Corner).then_some(p.1);
             }
             // A pill that comes out at the same end stops before it.
             if let Some((c, p)) = clock.zip(places.iter_mut().find(|p| p.0 == Island::Pill && self.alone)) {

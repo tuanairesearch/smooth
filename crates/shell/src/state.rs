@@ -1904,20 +1904,20 @@ pub mod tests {
     #[test]
     fn two_things_go_on_at_once() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        let soon = Some(Instant::now() + Duration::from_secs(9));
+        let soon = Instant::now() + Duration::from_secs(9);
         assert!(st.signs(0).is_empty() && st.beside(&Pill::Idle).is_none());
         st.track = Some(track("a", true));
         assert_eq!((st.pill(0), st.signs(0)), (Pill::Media, vec![Pill::Media]));
         st.timer = Some(Timer { ends: Instant::now() + Duration::from_secs(60), total: 60, paused: None, focus: true });
         assert_eq!((st.pill(0), st.beside(&Pill::Media)), (Pill::Media, Some(Pill::Timer)));
         // Something short comes in between, and both stay in sight.
-        st.hint = Some(Hint { glyph: ' ', what: "Copied".into(), how: String::new(), until: soon.unwrap() });
+        st.hint = Some(Hint { glyph: ' ', what: "Copied".into(), how: String::new(), until: soon });
         assert_eq!((st.pill(0), st.signs(0)), (Pill::Hint, vec![Pill::Media, Pill::Timer]));
         st.hint = None;
         // Silent music makes room, once that has been told.
         st.track.as_mut().unwrap().playing = false;
         assert_eq!((st.pill(0), st.signs(0)), (Pill::Timer, vec![Pill::Timer]));
-        st.song_until = soon;
+        st.song_until = Some(soon);
         assert_eq!((st.pill(0), st.signs(0)), (Pill::Media, vec![Pill::Media, Pill::Timer]));
         st.song_until = None;
         // An event waits until it is near.
@@ -2053,7 +2053,9 @@ pub mod tests {
         assert!(st.badge(&task("Shop.Chat_x!App", &[])) == Some(Badge::Number("3".into())));
         // Some only say it in a pop-up that we read. Their own badge knows better.
         let letters = st.letters.get_or_insert_default();
-        (letters.add("chat", "Ada"), letters.add("chat", "Ada"), letters.add("chat", "Ben"));
+        for who in ["Ada", "Ada", "Ben"] {
+            letters.add("chat", who);
+        }
         assert!(st.badge(&task("chat", &[])) == Some(Badge::Number("3".into())) && st.badge(&task("a", &[10])).is_none());
         assert!(matches!(st.badge(&task("chat", &[11])), Some(Badge::Picture(_))));
         st.cfg.bar.badges = false;
