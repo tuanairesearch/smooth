@@ -442,6 +442,10 @@ taskbar gets the same property, since some versions of Windows keep it in front 
 ends, and with `taskbar::restore` after a crash; without the noted window nothing is touched. A program that asked before Smooth was there keeps
 talking to Explorer until it is started again. How far a program is with something, such as Explorer with a copy, comes the same way.
 
+Programs send a badge only when it changes. So the last ones are kept in a file while one copy of Smooth makes way for the next, and count if their
+windows are still there within two minutes. Zalo may well have asked before Smooth was there: as long as it has sent no badge, its icon shows how many
+of its pop-ups were told in the pill since somebody last looked at it.
+
 The numbers of apps from the Store are not sent to any window. They are in the database that notifications are read from, and `badges.rs` waits for
 changes there the same way.
 

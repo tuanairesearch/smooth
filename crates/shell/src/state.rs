@@ -1539,7 +1539,8 @@ impl State {
             waiting
         }
     }
-    /// What an app wears on its icon: the picture of its first window that has one, or else its number.
+    /// What an app wears on its icon: the picture of its first window that has one, or else its number, or how many messages
+    /// we have told of that nobody has looked at.
     pub fn badge(&self, t: &Task) -> Option<Badge> {
         if !self.cfg.bar.badges {
             return None;
@@ -1547,7 +1548,9 @@ impl State {
         let number = |id: &str| self.numbers.get(&id.to_lowercase()).cloned();
         let of_window = || self.wins.iter().filter(|w| t.windows.contains(&w.hwnd)).find_map(|w| number(&w.aumid));
         let picture = t.windows.iter().find_map(|w| self.badges.get(w)).cloned();
-        picture.map(Badge::Picture).or_else(|| number(&t.id).or_else(of_window).map(Badge::Number))
+        let letters = || self.letters.as_ref().filter(|l| l.app == t.id).map(|l| l.count()).filter(|n| *n > 0);
+        let letters = || letters().map(|n| if n > 99 { "99+".into() } else { n.to_string() });
+        picture.map(Badge::Picture).or_else(|| number(&t.id).or_else(of_window).or_else(letters).map(Badge::Number))
     }
     /// How far an app is with something; of several windows the one that will take longest.
     pub fn progress(&self, t: &Task) -> Option<os::tray::Progress> {
@@ -2048,7 +2051,13 @@ pub mod tests {
         // An app from the Store has a number instead, also without a window.
         st.numbers.insert("shop.chat_x!app".into(), "3".into());
         assert!(st.badge(&task("Shop.Chat_x!App", &[])) == Some(Badge::Number("3".into())));
+        // Some only say it in a pop-up that we read. Their own badge knows better.
+        let letters = st.letters.get_or_insert_default();
+        (letters.add("chat", "Ada"), letters.add("chat", "Ada"), letters.add("chat", "Ben"));
+        assert!(st.badge(&task("chat", &[])) == Some(Badge::Number("3".into())) && st.badge(&task("a", &[10])).is_none());
+        assert!(matches!(st.badge(&task("chat", &[11])), Some(Badge::Picture(_))));
         st.cfg.bar.badges = false;
+        assert!(st.badge(&task("chat", &[])).is_none());
         assert!(st.badge(&task("Shop.Chat_x!App", &[])).is_none() && st.badge(&task("a", &[11])).is_none(), "switched off");
     }
     #[test]

@@ -3257,7 +3257,7 @@ impl App {
             let _ = to.send(zalo::Cmd::Stop);
             zalo::release();
             self.st.letters = None;
-            self.dirty |= topic::NOTES;
+            self.dirty |= topic::NOTES | topic::APPS;
         }
     }
     /// Somebody has written in Zalo.
@@ -3265,7 +3265,7 @@ impl App {
         if self.to.zalo.is_none() {
             return;
         }
-        self.dirty |= topic::NOTES;
+        self.dirty |= topic::NOTES | topic::APPS;
         match e {
             zalo::Event::Gone => {
                 if let Some((id, _)) = self.unanswered.take() {
@@ -3531,6 +3531,12 @@ impl App {
                 self.dirty |= topic::TRAY;
             }
             tray::Event::Badges(all) => {
+                // It has taken its own badge off: the messages were read, perhaps on the phone.
+                let gone = |w: &isize| self.st.badges.contains_key(w) && !all.contains_key(w);
+                if self.st.letters.as_ref().is_some_and(|l| self.st.tasks.iter().any(|t| t.id == l.app && t.windows.iter().any(gone))) {
+                    self.st.letters = None;
+                    self.dirty |= topic::NOTES;
+                }
                 self.st.badges = all.into_iter().map(|(w, p)| (w, Bitmap::new(p.w, p.h, p.bgra.clone()))).collect();
                 self.dirty |= topic::APPS;
             }

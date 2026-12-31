@@ -58,6 +58,8 @@ pub enum Event {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cmd {
     Shown(isize),
+    /// It has put a badge on its button, or taken it off.
+    Badge(bool),
     /// A click on the pop-up, or on its cross.
     Open,
     Close,
@@ -96,6 +98,13 @@ pub(crate) fn shown(h: HWND) {
     if let Some(to) = to.filter(|_| is_popup(h) && !OTHERS.lock().unwrap().contains(&id(h))) {
         hide(h);
         let _ = to.send(Cmd::Shown(id(h)));
+    }
+}
+/// A badge has come for that window. Only noted in the log, as this is how one sees whether Zalo talks to us at all.
+pub(crate) fn badge(h: isize, on: bool) {
+    let to = TO.lock().unwrap().clone();
+    if let Some(to) = to.filter(|_| owns(h)) {
+        let _ = to.send(Cmd::Badge(on));
     }
 }
 /// Keep it where it is, but let everything through: light and clicks. A page outside of the screen would go to sleep.
@@ -376,6 +385,7 @@ fn run(rx: Receiver<Cmd>, post: Post<Event>) {
         };
         match cmd {
             Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+            Ok(Cmd::Badge(on)) => log.say(if on { "badge: on" } else { "badge: off" }),
             Ok(Cmd::Shown(h)) => {
                 if let Some(o) = open.take() {
                     before = o.story.told.map(|w| (id(o.h), w)).or(before);

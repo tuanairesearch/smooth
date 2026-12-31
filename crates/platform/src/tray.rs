@@ -335,6 +335,47 @@ impl Asked {
     }
 }
 
+/// For so many seconds the badges of the copy of Smooth before still count.
+const KEPT: i64 = 120;
+fn kept_at() -> std::path::PathBuf {
+    crate::util::data_dir().join("badges.tmp")
+}
+/// The badges for the copy that comes next, as after an update: programs only send them again when they change. `pid`: whose
+/// window it is.
+fn pack(all: &Badges, now: i64, pid: impl Fn(isize) -> u32) -> Vec<u8> {
+    let mut out = now.to_le_bytes().to_vec();
+    for (w, p) in all {
+        out.extend((*w as i64).to_le_bytes());
+        [pid(*w), p.w, p.h].iter().for_each(|n| out.extend(n.to_le_bytes()));
+        out.extend(&p.bgra);
+    }
+    out
+}
+/// What is left of them: not for long, and only for windows that are still there.
+fn unpack(mut b: &[u8], now: i64, pid: impl Fn(isize) -> u32) -> Badges {
+    fn take<const N: usize>(b: &mut &[u8]) -> Option<[u8; N]> {
+        let (a, rest) = b.split_first_chunk::<N>()?;
+        *b = rest;
+        Some(*a)
+    }
+    let mut all = Badges::new();
+    let mut read = || {
+        (0..=KEPT).contains(&(now - i64::from_le_bytes(take(&mut b)?))).then_some(())?;
+        while !b.is_empty() {
+            let window = i64::from_le_bytes(take(&mut b)?) as isize;
+            let [owner, w, h] = [take(&mut b)?, take(&mut b)?, take(&mut b)?].map(u32::from_le_bytes);
+            (w <= 1024 && h <= 1024).then_some(())?;
+            let (bgra, rest) = b.split_at_checked((w * h * 4) as usize)?;
+            b = rest;
+            if owner != 0 && pid(window) == owner {
+                all.insert(window, Pixels { w, h, bgra: bgra.to_vec() }.into());
+            }
+        }
+        Some(())
+    };
+    let _ = read();
+    all
+}
 /// Keep the badge of a window, or take it away. Says whether anything changed.
 fn put_badge(all: &mut Badges, window: isize, image: Option<Pixels>) -> bool {
     match image {
@@ -607,6 +648,7 @@ unsafe extern "system" fn tasks_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> L
     if m == OVERLAY {
         // The icon belongs to the program and may be gone once it has its answer.
         let image = if l.0 != 0 && badges_wanted() { image::from_hicon(HICON(l.0 as _)) } else { None };
+        crate::zalo::badge(w.0 as isize, image.is_some());
         badges(|all| put_badge(all, w.0 as isize, image));
     }
     real_tasks().map_or(LRESULT(0), |real| pass(real, m, w, l))
@@ -799,7 +841,12 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
+        let kept = std::fs::read(kept_at()).map_or_else(|_| Badges::new(), |b| unpack(&b, crate::util::now(), window_pid));
+        let _ = std::fs::remove_file(kept_at());
+        if !kept.is_empty() && badges_wanted() {
+            post(Event::Badges(kept.clone()));
+        }
+        HOST.set(Some(Host { icons: vec![], badges: kept, progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -839,6 +886,9 @@ pub fn start(post: Post<Event>) {
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);
+        }
+        if let Some(all) = HOST.with_borrow(|host| host.as_ref().map(|h| h.badges.clone())).filter(|all| !all.is_empty()) {
+            let _ = std::fs::write(kept_at(), pack(&all, crate::util::now(), window_pid));
         }
         if let Some(t) = tasks {
             LIST.store(0, Relaxed);
@@ -1223,6 +1273,19 @@ mod tests {
         assert!(!put_badge(&mut all, 7, number(1)), "the same one again, nothing to draw");
         assert!(put_badge(&mut all, 7, number(2)) && all[&7].bgra[0] == 2);
         assert!(put_badge(&mut all, 7, None) && all.is_empty());
+    }
+    #[test]
+    fn badges_outlive_an_update_but_not_their_windows() {
+        let pixels = |n: u8| Arc::new(Pixels { w: 2, h: 1, bgra: vec![n; 8] });
+        let all: Badges = [(7, pixels(1)), (8, pixels(2)), (9, pixels(3))].into();
+        let kept = pack(&all, 1000, |w| w as u32 * 10);
+        // The second window is gone, and the third belongs to somebody else by now.
+        let now = |w: isize| [70, 0, 91][w as usize - 7];
+        assert_eq!(unpack(&kept, 1005, now), [(7, pixels(1))].into());
+        assert!(unpack(&kept, 1000 + KEPT + 1, now).is_empty() && unpack(&kept, 990, now).is_empty(), "too long ago to be true");
+        for n in 0..kept.len() {
+            assert!(unpack(&kept[..n], 1005, |w| w as u32 * 10).len() < 3, "cut off after {n}");
+        }
     }
     #[test]
     fn progress_grows_pauses_and_ends() {

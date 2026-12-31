@@ -482,6 +482,7 @@ impl App {
                         l
                     });
                     self.st.letters.take_if(|l| l.count() == 0);
+                    self.dirty |= topic::APPS;
                     self.tell_zalo(zalo::Cmd::Close);
                 }
                 self.dismiss(id)
@@ -890,7 +891,7 @@ impl App {
         self.close(false);
         self.st.letters = None;
         self.st.toast.take_if(|t| t.note.click == Some(Click::Popup));
-        self.dirty |= topic::NOTES;
+        self.dirty |= topic::NOTES | topic::APPS;
         self.unanswered = Some((id, front));
         self.later(Tick::Answer, 1000);
         self.tell_zalo(zalo::Cmd::Open);
