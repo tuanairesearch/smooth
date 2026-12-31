@@ -864,14 +864,16 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
-            Grab::Start { win, .. } => {
+            Grab::Start { win, slot, icon } => {
                 self.cancel(Tick::StartGroup);
                 self.dirty |= topic::SEARCH;
                 if let Some(d) = self.st.pin_drag.take().filter(|d| win == h && button == Button::Left && d.folder == self.st.start_folder && self.panel() == Some(&What::Start)) {
                     let mut pins = self.st.start_pins();
+                    let held = Drag { tiles: d.tiles.clone(), landing: None, ..d };
                     if d.finish(&mut pins, tr("New folder")) {
-                        self.arrange(|p| *p = pins);
+                        self.arrange(|p| *p = pins.clone());
                     }
+                    self.land_pin(n, slot, icon, held.landed(&pins));
                 }
             }
             Grab::Island(..) => {
@@ -1030,6 +1032,18 @@ impl App {
             icon.grouping(true, self.motion);
         }
         self.dirty |= topic::SEARCH;
+    }
+
+    /// What was let go moves to its place, or shrinks into the folder, instead of being there at once.
+    fn land_pin(&mut self, n: usize, slot: Slot, icon: Option<DragIcon>, d: Option<Drag>) {
+        let (Some(icon), Some(d), false) = (icon, d, self.motion.reduced) else { return };
+        let screen = &self.screens[n];
+        let to = d.landing.as_ref().and_then(|l| screen.surface(slot)?.page.pin_place(l));
+        let Some((to, size)) = to else { return };
+        icon.land(to, size, screen.scale, self.motion);
+        self.landing = Some(icon);
+        self.st.pin_drag = Some(d);
+        self.later(Tick::Landed, self.motion.landed().as_millis() as u64);
     }
 
     /// `x`: where along the bar the pointer is, also for the two after this.

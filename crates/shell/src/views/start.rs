@@ -5,8 +5,9 @@ use smooth_core::applist::{self, Row};
 use smooth_core::color::{rgb, Color};
 use smooth_core::config::{AppsAs, StartAt, StartSize};
 use smooth_core::i18n::tr;
-use smooth_core::start::Tile;
+use smooth_core::start::{Pin, Target, Tile};
 use smooth_core::{rect, Rect};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 const PAD: f32 = 18.0;
 const TILE: f32 = 92.0;
@@ -172,6 +173,40 @@ pub fn draw(ui: &mut Ui) {
         ui.icon_button(b.center(36.0, 36.0), gl, l, act).tip = Some(l.into());
     }
 }
+/// See `views::stamp`.
+pub fn stamp(st: &State) -> u64 {
+    let mut h = DefaultHasher::new();
+    let pins = st.start_pins();
+    let drag = st.pin_drag.as_ref().filter(|d| d.folder.is_none());
+    let gap = drag.map(|d| (d.lands(), (d.target == Target::Insert).then_some(d.gap)));
+    format!("{:?} {:?} {:?} {:?} {gap:?} {}", st.cfg.search, pins, st.cfg.bar.icons, st.open_folders, st.rtl).hash(&mut h);
+    pins.tiles(None).into_iter().flatten().for_each(|t| {
+        if let Tile::App(id) = t {
+            st.app_name(&id).hash(&mut h);
+        }
+    });
+    st.recent[..recent(st)].hash(&mut h);
+    for a in listed(st) {
+        (&a.id, &a.name, &a.folder).hash(&mut h);
+    }
+    h.finish()
+}
+/// The pictures of all that is there, from the top down, so that they can be loaded before somebody scrolls to them.
+pub fn pictures(st: &State) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut seen = std::collections::HashSet::new();
+    let pinned = st.start_pins().0.into_iter().flat_map(|p| match p {
+        Pin::App(a) => vec![a],
+        Pin::Folder(f) => f.apps,
+    });
+    for id in pinned.chain(listed(st).into_iter().map(|a| a.id.clone())) {
+        let key = st.icon_key(st.cfg.bar.icons.get(&id).unwrap_or(&id)).to_string();
+        if !st.icons.borrow().contains_key(&key) && seen.insert(key.clone()) {
+            out.push(key);
+        }
+    }
+    out
+}
 fn recent(st: &State) -> usize {
     if st.cfg.search.recent {
         st.recent.len().min(6)
@@ -184,28 +219,26 @@ fn app_icon(ui: &Ui, r: Rect, id: &str) {
     ui.picture(&IconRef::App(id.into()), r);
 }
 
-/// Centre incomplete rows and let a single row use slightly larger icons.
-fn miniature(r: Rect, count: usize, i: usize) -> Rect {
-    let size = if count <= 2 { 16.0 } else { 14.0 };
-    let x = match (count, i) {
-        (1, _) | (3, 2) => 0.0,
-        (_, 0 | 2) => -8.0,
-        _ => 8.0,
-    };
-    let y = if count <= 2 {
-        0.0
-    } else if i < 2 {
-        -8.0
-    } else {
-        8.0
-    };
-    r.center(size, size).offset(x, y)
+/// How large an app is in a folder, and how many of them can be seen there.
+pub const MINI: f32 = 14.0;
+pub const MINIS: usize = 4;
+/// Each has a quarter of the folder. So one that is there stays where it is when the next one comes.
+pub fn miniature(r: Rect, i: usize) -> Rect {
+    let side = |second| if second { 8.0 } else { -8.0 };
+    r.center(MINI, MINI).offset(side(i % 2 == 1), side(i / 2 == 1))
 }
 
-fn folder_icon<'a>(ui: &Ui, r: Rect, apps: impl Iterator<Item = &'a str> + Clone) {
+fn folder_icon<'a>(ui: &Ui, r: Rect, apps: impl Iterator<Item = &'a str>) {
     if !ui.p.sees(r.inset(-4.0, -4.0)) {
         return;
     }
+    folder_plate(ui, r);
+    for (i, id) in apps.take(MINIS).enumerate() {
+        app_icon(ui, miniature(r, i), id);
+    }
+}
+/// A folder with nothing in it.
+pub fn folder_plate(ui: &Ui, r: Rect) {
     if ui.c.edge.is_some() {
         ui.plate(r, FOLDER_RADIUS, ui.c.card);
     }
@@ -224,11 +257,20 @@ fn folder_icon<'a>(ui: &Ui, r: Rect, apps: impl Iterator<Item = &'a str> + Clone
     ui.p.fill_gradient(r, FOLDER_RADIUS, &[(0.0, top), (1.0, bottom)], false);
     ui.p.stroke(r, FOLDER_RADIUS, 0.9, Color::WHITE.alpha(rim));
     ui.p.stroke(r.inset(1.0, 1.0), FOLDER_RADIUS - 1.0, 0.5, Color::WHITE.alpha(0.08));
-    let preview = apps.take(4);
-    let count = preview.clone().count();
-    for (i, id) in preview.enumerate() {
-        app_icon(ui, miniature(r, count, i), id);
-    }
+}
+/// An app by itself, as large as there is room.
+pub fn app_alone(ui: &Ui, id: &str) {
+    app_icon(ui, ui.p.area(), id);
+}
+/// The name below an icon that has a layer of its own. `group`: the one of the folder that it is about to become.
+pub fn label(ui: &Ui, id: &str, group: bool) {
+    let name = if group {
+        let base = tr("New folder");
+        ui.st.cfg.bar.start_pins.as_ref().map_or_else(|| base.to_owned(), |p| p.folder_name(base))
+    } else {
+        ui.st.app_name(id)
+    };
+    tile_name(ui, ui.p.area(), &name);
 }
 
 pub fn drag_icon(ui: &Ui, tile: &Tile) {
@@ -277,9 +319,21 @@ pub fn folder_body(ui: &mut Ui) {
 pub fn tile_icon(spot: Rect) -> Rect {
     rect(spot.cx() - ICON_SIZE / 2.0, spot.y + 12.0, ICON_SIZE, ICON_SIZE)
 }
+/// The same for a whole cell of the grid.
+pub fn cell_icon(cell: Rect) -> Rect {
+    tile_icon(cell.inset(4.0, 3.0))
+}
 
 fn tile_name(ui: &Ui, r: Rect, name: &str) {
     ui.center(name, rect(r.x + 5.0, r.bottom() - 31.0, r.w - 10.0, 20.0), 12.0, 400, ui.c.text);
+}
+
+/// The name of a folder whose icon has layers of its own.
+pub fn folder_name(ui: &Ui, tile: &Tile) {
+    let Tile::Folder(id) = tile else { return };
+    if let Some(f) = ui.st.cfg.bar.start_pins.as_ref().and_then(|p| p.folder(*id)) {
+        tile_name(ui, ui.p.area(), &f.name);
+    }
 }
 
 /// Draw both the static tiles and their individual layers during a drag.
@@ -321,7 +375,7 @@ fn grid(ui: &mut Ui, a: &mut Rect, folder: Option<u32>) {
         for (i, r) in a.cut_top(TILE).columns(cols, 0.0).into_iter().enumerate() {
             ui.out.pin_cells.push(r);
             let Some(tile) = row.get(i) else { continue };
-            if drag.is_some() {
+            if drag.is_some_and(|d| !d.lands()) {
                 continue;
             }
             let q = r.inset(4.0, 3.0);
@@ -338,11 +392,14 @@ fn grid(ui: &mut Ui, a: &mut Rect, folder: Option<u32>) {
                     s.tip = Some(f.name.clone());
                 }
             }
-            paint_tile(ui, r, tile, None);
+            // What was let go still moves to its place, on layers of its own.
+            if drag.is_none() {
+                paint_tile(ui, r, tile, None);
+            }
         }
     }
     if let Some(d) = drag {
-        if let Some(r) = ui.out.pin_cells.get(d.gap).filter(|_| d.target == smooth_core::start::Target::Insert) {
+        if let Some(r) = ui.out.pin_cells.get(d.gap).filter(|_| d.target == Target::Insert) {
             ui.chosen(r.inset(5.0, 4.0), 16.0, 0.13);
         }
     }
@@ -541,20 +598,52 @@ mod tests {
     }
 
     #[test]
-    fn folder_previews_centre_each_row_inside_the_tile() {
+    fn each_app_has_its_quarter_of_the_folder() {
         let r = rect(31.5, 72.0, ICON_SIZE, ICON_SIZE);
-        for count in 1..=4 {
-            let icons: Vec<_> = (0..count).map(|i| miniature(r, count, i)).collect();
-            for row in icons.chunks(2) {
-                assert_eq!((row[0].x + row.last().unwrap().right()) / 2.0, r.cx());
-                if row.len() == 2 {
-                    assert!(row[0].right() <= row[1].x);
-                }
-            }
-            assert_eq!((icons[0].y + icons.last().unwrap().bottom()) / 2.0, r.cy());
-            if count > 2 {
-                assert!(icons[0].bottom() < icons[2].y);
-            }
+        let all: Vec<_> = (0..MINIS).map(|i| miniature(r, i)).collect();
+        assert!(all[0].right() < all[1].x && all[0].bottom() < all[2].y);
+        assert!(all[0].y == all[1].y && all[0].x == all[2].x && all[3].x == all[1].x && all[3].y == all[2].y);
+        assert_eq!(((all[0].x + all[3].right()) / 2.0, (all[0].y + all[3].bottom()) / 2.0), (r.cx(), r.cy()));
+    }
+    #[test]
+    fn it_is_only_painted_again_when_something_is_different() {
+        let mut st = state(Config::default());
+        let app = |n: &str| smooth_platform::apps::App { id: n.into(), name: n.into(), ..Default::default() };
+        st.apps = ["Alpha", "Beta", "Calc"].map(app).into();
+        st.taskbar_pins = vec!["Alpha".into()];
+        let before = stamp(&st);
+        // Whoever writes, points at something or gets a picture changes none of it.
+        st.drafts.insert(Field::Search, smooth_core::edit::TextBox::new(""));
+        st.icons.borrow_mut().insert("Beta".into(), None);
+        assert_eq!(stamp(&st), before);
+        let changes: [fn(&mut State); 5] = [
+            |st| st.apps.retain(|a| a.id != "Calc"),
+            |st| st.apps[1].name = "Better".into(),
+            |st| st.cfg.search.hidden.push("Beta".into()),
+            |st| st.taskbar_pins.push("Beta".into()),
+            |st| st.cfg.search.start_size = StartSize::Large,
+        ];
+        let mut seen = vec![before];
+        for change in changes {
+            change(&mut st);
+            seen.push(stamp(&st));
+            assert_ne!(seen[seen.len() - 2], seen[seen.len() - 1], "after change {}", seen.len() - 1);
         }
+    }
+    #[test]
+    fn pictures_are_loaded_from_the_top_down_and_once() {
+        let mut st = state(Config::default());
+        st.apps = ["Alpha", "Beta", "Calc"].map(|n| smooth_platform::apps::App { id: n.into(), name: n.into(), ..Default::default() }).into();
+        st.taskbar_pins = vec!["Calc".into()];
+        assert_eq!(pictures(&st), ["Calc", "Alpha", "Beta"]);
+        st.icons.borrow_mut().insert("Alpha".into(), None);
+        assert_eq!(pictures(&st), ["Calc", "Beta"], "that one is on its way");
+        // Only who has seen that it was missing hears that it has come.
+        st.missed.borrow_mut().clear();
+        assert!(st.icon("Alpha").is_none() && st.icon("Beta").is_none());
+        let missed = st.missed.take();
+        assert!(missed.len() == 2 && !st.came(&missed));
+        st.icons.borrow_mut().insert("Beta".into(), Some(smooth_compose::Bitmap::new(1, 1, vec![0; 4])));
+        assert!(st.came(&missed));
     }
 }

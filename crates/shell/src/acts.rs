@@ -203,8 +203,9 @@ impl App {
                 self.arrange(|p| p.set_pin(&id, on));
             }
             Act::StartTile(Tile::App(id)) => self.launch(id, false),
-            Act::StartTile(Tile::Folder(id)) => self.show_folder(Some(id)),
-            Act::EditFolder(id) => {
+            // One that nobody has named yet asks for it, and whoever does not care just goes on.
+            Act::StartTile(Tile::Folder(id)) if !self.st.start_pins().unnamed(id, tr("New folder")) => self.show_folder(Some(id)),
+            Act::StartTile(Tile::Folder(id)) | Act::EditFolder(id) => {
                 self.show_folder(Some(id));
                 let Some(f) = self.st.start_folder() else { return };
                 let mut name = TextBox::new(&f.name);

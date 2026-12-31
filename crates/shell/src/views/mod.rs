@@ -295,6 +295,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
 pub use bar::{piece, piece_look, singing};
 pub use home::{crowded_out, day, day_row};
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
+/// What a scrolled part is painted from, as one number. As long as it stays the same, painting it again would change nothing
+/// but pictures that have come. `None`: nobody knows.
+pub fn stamp(st: &State, w: &What) -> Option<u64> {
+    (*w == What::Start).then(|| start::stamp(st))
+}
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home | What::Player => home::body(ui),

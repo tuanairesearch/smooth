@@ -33,7 +33,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins, zalo};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -88,6 +88,14 @@ pub enum Tick {
     Lyrics,
     /// A shortcut has rested over another shortcut.
     StartGroup,
+    /// One that was let go is in its place.
+    Landed,
+    /// Some pictures have come, and more may be right behind them.
+    Icons,
+    /// Load the pictures of all apps, before somebody looks at them.
+    Pictures,
+    /// Paint what is further down in Start, while nobody is waiting.
+    Ahead,
     /// The pointer left a preview.
     Unhover,
     /// Has the pointer gone away from the open panel?
@@ -337,6 +345,8 @@ pub struct App {
     /// The window the wheel went to last, and when.
     pub flipped: Option<(isize, Instant)>,
     pub grab: crate::input::Grab,
+    /// A pin that was let go, on the way to its place.
+    pub landing: Option<crate::surface::DragIcon>,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
@@ -539,6 +549,7 @@ impl App {
             steps: Default::default(),
             flipped: None,
             grab: crate::input::Grab::None,
+            landing: None,
             focus_tray: false,
             focus: None,
             focus_name: String::new(),
@@ -730,6 +741,11 @@ impl App {
         }
         // Scrolling paints on its own, without a refresh.
         self.fetch();
+        // Let it open first. During a drag the grid changes with every move.
+        let open = self.panel() == Some(&What::Start) && !self.waiting(Tick::Ahead) && self.st.pin_drag.is_none();
+        if open && self.start_at().is_some_and(|(n, slot)| self.screens[n].surface(slot).is_some_and(|s| s.page.unpainted(self.screens[n].scale))) {
+            self.after(Tick::Ahead, 180);
+        }
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
@@ -792,6 +808,18 @@ impl App {
         crate::uia::publish(self);
     }
 
+    /// Where Start is open.
+    fn start_at(&self) -> Option<(usize, Slot)> {
+        self.screens.iter().enumerate().find_map(|(n, s)| {
+            let slots = [Slot::Pop, Slot::Sheet].into_iter().chain(s.bar.iter().map(|b| Slot::Bar(b.0)));
+            slots.into_iter().find(|slot| s.surface(*slot).is_some_and(|s| s.what == What::Start)).map(|slot| (n, slot))
+        })
+    }
+    /// Paint another part of Start that nobody has scrolled to yet. Returns whether there is more of it.
+    fn paint_ahead(&mut self) -> bool {
+        let Some((n, slot)) = self.start_at().filter(|_| self.st.pin_drag.is_none()) else { return false };
+        self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.ahead(cx, &What::Start)).is_some_and(|r| r.unwrap_or(false))
+    }
     /// Load the pictures that were missing while painting.
     fn fetch(&mut self) {
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
@@ -923,6 +951,22 @@ impl App {
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::StartGroup => self.arm_start_group(),
+            Tick::Landed => {
+                self.st.pin_drag.take_if(|d| d.lands());
+                self.landing = None;
+                self.dirty |= topic::SEARCH;
+            }
+            Tick::Icons => self.dirty |= topic::ICONS,
+            Tick::Pictures => {
+                if !self.st.cfg.search.windows_start {
+                    self.to.loader.later(views::start::pictures(&self.st));
+                }
+            }
+            Tick::Ahead => {
+                if self.paint_ahead() {
+                    self.after(Tick::Ahead, 4);
+                }
+            }
             Tick::Minute => {
                 let was = std::mem::replace(&mut self.st.now, util::local_now());
                 let was_day = was.div_euclid(86_400);
@@ -1799,12 +1843,16 @@ impl App {
             Msg::NotOpened(name) => self.say(tr("That did not work"), &name),
             Msg::Dropped(all, after) => self.pin_dropped(&all, after.as_deref()),
             Msg::Icon(k, p) => {
-                // Whatever is still in use will be asked for again.
-                if st.icons.borrow().len() > 500 {
-                    st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
+                // Whatever is still in use will be asked for again. Those of the apps would be seen coming, all at once.
+                if st.icons.borrow().len() > st.apps.len() + 400 {
+                    let apps: HashSet<&str> = st.apps.iter().map(|a| a.id.as_str()).collect();
+                    st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:") || apps.contains(k.as_str()));
                 }
                 st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
-                self.dirty |= topic::ICONS;
+                // Several threads bring them, and painting for each one alone would take longer than they do.
+                if !self.waiting(Tick::Icons) {
+                    self.after(Tick::Icons, 25);
+                }
             }
             Msg::StartPins(v) => {
                 let v = v.unwrap_or_default();
@@ -1837,6 +1885,8 @@ impl App {
                     self.dirty |= topic::ICONS;
                 }
                 st.apps = v;
+                // Not while everything starts.
+                self.later(Tick::Pictures, 4000);
                 self.mend_pins();
                 self.windows();
                 self.refresh_search();
@@ -2072,6 +2122,7 @@ impl App {
         self.st.colour(dark, accent);
         let dark = self.st.pal.dark;
         if (crate::icons::LIGHT.swap(!dark, Relaxed) == dark) | (crate::icons::ROUND.swap(round, Relaxed) != round) {
+            self.later(Tick::Pictures, 4000);
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
         }
         self.tray_pictures();
@@ -2134,6 +2185,7 @@ impl App {
         self.st.told_on = None;
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
         if crate::icons::SIZE.swap(px, Relaxed) != px {
+            self.later(Tick::Pictures, 4000);
             self.st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
         }
         self.restyle();

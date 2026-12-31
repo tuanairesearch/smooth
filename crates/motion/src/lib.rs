@@ -179,6 +179,10 @@ impl Motion {
     pub fn retreat(&self) -> Option<Spring> {
         self.spring(19.0, 1.0)
     }
+    /// A list turned by a wheel. The next notch often comes while it is still on its way, and it goes on without a stop.
+    pub fn scroll(&self) -> Option<Spring> {
+        self.spring(18.0, 1.0)
+    }
     /// Selection rings, dragged things finding their place, icon magnification.
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
@@ -246,6 +250,10 @@ impl Motion {
     /// When the wave that starts at the pointer gets `far` away from it.
     pub fn wave(&self, far: f32) -> Duration {
         self.time((far / 8.0).clamp(0.0, 120.0))
+    }
+    /// By then what was let go is in its place, to the pixel.
+    pub fn landed(&self) -> Duration {
+        self.time(380.0)
     }
     /// Something small that was let go, or has just appeared.
     pub fn bounce(&self) -> Option<Spring> {

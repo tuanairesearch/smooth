@@ -15,10 +15,11 @@ use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -173,24 +174,106 @@ impl Link {
     }
 }
 
+#[cfg(test)]
+mod queue {
+    use super::*;
+    #[test]
+    fn what_somebody_waits_for_comes_first() {
+        let mut q = Queue { later: ["a", "b", "c"].map(String::from).into(), ..Default::default() };
+        assert_eq!(q.next(), Some(("a".into(), None, true)));
+        assert_eq!(q.next(), None, "one at a time");
+        q.now.push_back(("x".into(), Some(7)));
+        assert_eq!(q.next(), Some(("x".into(), Some(7), false)));
+        q.at_later = false;
+        q.now.push_back(("y".into(), None));
+        assert_eq!([q.next(), q.next()].map(|n| n.unwrap().0), ["y", "b"]);
+    }
+    #[test]
+    fn everything_is_loaded_once_and_then_the_threads_go() {
+        let q = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
+        let l = Loader(q.clone());
+        l.later(vec!["a".into(), "b".into()]);
+        l.load("b".into(), None);
+        let mut inner = q.0.lock().unwrap();
+        assert_eq!((inner.later.len(), inner.now.len()), (1, 1));
+        inner.now.clear();
+        drop(inner);
+        drop(l);
+        assert!(q.0.lock().unwrap().closed);
+    }
+}
+
 /// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.
-pub struct Loader(Sender<(String, Option<isize>)>);
+pub struct Loader(Arc<(Mutex<Queue>, Condvar)>);
+#[derive(Default)]
+struct Queue {
+    /// Somebody looks at an empty place.
+    now: VecDeque<(String, Option<isize>)>,
+    /// Somebody might soon. One thread is enough for these, so that nothing else gets slower.
+    later: VecDeque<String>,
+    at_later: bool,
+    closed: bool,
+}
+impl Queue {
+    /// What to do next, and whether it is one of those for later.
+    fn next(&mut self) -> Option<(String, Option<isize>, bool)> {
+        if let Some((key, window)) = self.now.pop_front() {
+            return Some((key, window, false));
+        }
+        let key = if self.at_later { None } else { self.later.pop_front() }?;
+        self.at_later = true;
+        Some((key, None, true))
+    }
+}
 impl Loader {
     pub fn new(link: &Link) -> Loader {
-        let (tx, rx) = channel::<(String, Option<isize>)>();
-        let rx = Arc::new(Mutex::new(rx));
+        let shared = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
         for _ in 0..4 {
-            let (rx, link) = (rx.clone(), link.clone());
-            thread("pictures", move || loop {
-                let Ok((key, window)) = rx.lock().unwrap().recv() else { return };
-                let p = crate::icons::load(&key, window);
-                link.send(Msg::Icon(key, p));
+            let (shared, link) = (shared.clone(), link.clone());
+            thread("pictures", move || {
+                let (queue, bell) = &*shared;
+                loop {
+                    let mut q = queue.lock().unwrap();
+                    let (key, window, later) = loop {
+                        if q.closed {
+                            return;
+                        }
+                        match q.next() {
+                            Some(n) => break n,
+                            None => q = bell.wait(q).unwrap(),
+                        }
+                    };
+                    drop(q);
+                    let p = crate::icons::load(&key, window);
+                    link.send(Msg::Icon(key, p));
+                    if later {
+                        queue.lock().unwrap().at_later = false;
+                        bell.notify_one();
+                    }
+                }
             });
         }
-        Loader(tx)
+        Loader(shared)
     }
     pub fn load(&self, key: String, window: Option<isize>) {
-        let _ = self.0.send((key, window));
+        let mut q = self.0 .0.lock().unwrap();
+        q.later.retain(|k| *k != key);
+        q.now.push_back((key, window));
+        self.0 .1.notify_one();
+    }
+    /// Load these while nothing else is wanted, instead of those that were left from the last time.
+    pub fn later(&self, keys: Vec<String>) {
+        self.0 .0.lock().unwrap().later = keys.into();
+        self.0 .1.notify_one();
+    }
+}
+impl Drop for Loader {
+    fn drop(&mut self) {
+        // Somebody may have died with it in hand.
+        if let Ok(mut q) = self.0 .0.lock() {
+            q.closed = true;
+        }
+        self.0 .1.notify_all();
     }
 }
 

@@ -698,6 +698,8 @@ pub struct State {
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
     pub icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
+    /// Those a page has looked for while it was painted, and that were not there.
+    pub missed: RefCell<HashSet<String>>,
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
@@ -932,6 +934,7 @@ impl State {
             taskbar_pins: vec![],
             shortcuts: vec![],
             icons: Default::default(),
+            missed: Default::default(),
             wanted: Default::default(),
             track: None,
             silent: None,
@@ -1150,15 +1153,26 @@ impl State {
     }
     /// The picture for an app or file, or nothing yet; a missing one is asked for.
     pub fn icon(&self, key: &str) -> Option<Rc<Bitmap>> {
-        let key = self.profile(key).map_or(key, |p| if p.icon.is_empty() { &p.app } else { &p.icon });
+        let key = self.icon_key(key);
         let icons = self.icons.borrow();
-        match icons.get(key) {
-            Some(i) => i.clone(),
-            None => {
-                self.wanted.borrow_mut().insert(key.to_string());
-                None
-            }
+        let found = icons.get(key);
+        if found.is_none() {
+            self.wanted.borrow_mut().insert(key.to_string());
         }
+        let found = found.cloned().flatten();
+        if found.is_none() {
+            self.missed.borrow_mut().insert(key.to_string());
+        }
+        found
+    }
+    /// Under which name the picture is kept: a profile of a browser has that of the browser, or one of its own.
+    pub fn icon_key<'a>(&'a self, key: &'a str) -> &'a str {
+        self.profile(key).map_or(key, |p| if p.icon.is_empty() { &p.app } else { &p.icon })
+    }
+    /// Has one of these come in the meantime?
+    pub fn came(&self, missed: &HashSet<String>) -> bool {
+        let icons = self.icons.borrow();
+        missed.iter().any(|k| matches!(icons.get(k), Some(Some(_))))
     }
     /// The picture for an app: the one chosen for it, or its own as long as that one is not there.
     pub fn app_icon(&self, id: &str) -> Option<Rc<Bitmap>> {

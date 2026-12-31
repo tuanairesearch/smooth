@@ -62,13 +62,48 @@ pub struct Drag {
     pub from: usize,
     pub gap: usize,
     pub target: Target,
+    /// It was let go, and everything finds its place.
+    pub landing: Option<Landing>,
+}
+
+/// Where the held tile comes down.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Landing {
+    /// The place in the grid.
+    pub at: usize,
+    /// It comes into this folder, as one of so many.
+    pub slot: Option<usize>,
+    /// The app that has just become that folder.
+    pub was: Option<Tile>,
 }
 
 impl Drag {
     pub fn new(pins: &StartPins, folder: Option<u32>, pin: &Tile) -> Option<Self> {
         let tiles = pins.tiles(folder)?;
         let from = tiles.iter().position(|t| t == pin)?;
-        Some(Self { folder, tiles, from, gap: from, target: Target::Cancel })
+        Some(Self { folder, tiles, from, gap: from, target: Target::Cancel, landing: None })
+    }
+    pub fn lands(&self) -> bool {
+        self.landing.is_some()
+    }
+    /// What there is to see once `tile` was put where it belongs in `pins`. Nothing is held any more.
+    pub fn landed(&self, pins: &StartPins) -> Option<Self> {
+        let held = self.tiles.get(self.from)?;
+        let tiles = pins.tiles(self.folder)?;
+        let find = |t: &Tile| tiles.iter().position(|x| x == t);
+        let landing = match self.target {
+            // Let go in the wrong place, it goes back.
+            Target::Insert | Target::Cancel => Landing { at: find(held)?, slot: None, was: None },
+            Target::Group(i) | Target::Wait(i) => {
+                let (Tile::App(app), to) = (held, self.tiles.get(i)?) else { return None };
+                let f = pins.folders().find(|f| f.apps.contains(app))?;
+                Landing { at: find(&Tile::Folder(f.id))?, slot: f.apps.iter().position(|a| a == app), was: matches!(to, Tile::App(_)).then(|| to.clone()) }
+            }
+            Target::Out => return None,
+        };
+        // One that goes to a place of its own is not there before it has arrived.
+        let from = if landing.slot.is_none() { landing.at } else { usize::MAX };
+        Some(Self { folder: self.folder, tiles, from, gap: from, target: Target::Cancel, landing: Some(landing) })
     }
 
     /// The held tile leaves a hole. All intervening tiles move one place towards its old position.
@@ -105,7 +140,7 @@ impl Drag {
     }
 
     pub fn preview(&self, i: usize) -> Option<&str> {
-        match &self.tiles[self.from] {
+        match self.tiles.get(self.from)? {
             Tile::App(id) if self.target == Target::Group(i) => Some(id),
             _ => None,
         }
@@ -268,6 +303,12 @@ impl StartPins {
         true
     }
 
+    /// Does it still have the name it was made with?
+    pub fn unnamed(&self, id: u32, base: &str) -> bool {
+        self.folder(id)
+            .and_then(|f| f.name.strip_prefix(base))
+            .is_some_and(|rest| rest.is_empty() || rest.strip_prefix(" (").and_then(|r| r.strip_suffix(')')).is_some_and(|n| n.parse::<u32>().is_ok()))
+    }
     pub fn rename(&mut self, id: u32, name: &str) {
         if let Some(f) = self.folder_mut(id).filter(|_| !name.trim().is_empty()) {
             f.name = name.trim().into();
@@ -384,6 +425,47 @@ mod tests {
         assert_eq!(p, pins());
     }
 
+    #[test]
+    fn what_is_let_go_comes_down_where_it_belongs() {
+        // The first two become a folder in the place of the one below, and the held one is its second app.
+        let mut p = pins();
+        let mut d = Drag::new(&p, None, &app("a")).unwrap();
+        d.aim(Some(Zone::at(1, 0.5, 0.5)), false);
+        let held = Drag { tiles: d.tiles.clone(), landing: None, ..d };
+        assert!(d.finish(&mut p, "Folder"));
+        let l = held.landed(&p).unwrap();
+        assert_eq!(l.landing, Some(Landing { at: 0, slot: Some(1), was: Some(app("b")) }));
+        assert_eq!((l.lands(), [0, 1].map(|i| l.position(i)), l.preview(0)), (true, [0, 1], None));
+        // Into a folder that is there already.
+        let mut d = Drag::new(&p, None, &app("c")).unwrap();
+        d.aim(Some(Zone::at(0, 0.5, 0.5)), false);
+        let held = Drag { tiles: d.tiles.clone(), landing: None, ..d };
+        assert!(d.finish(&mut p, "Folder"));
+        assert_eq!(held.landed(&p).unwrap().landing, Some(Landing { at: 0, slot: Some(2), was: None }));
+        // To another place, or back to its own if it was let go anywhere else. Until it is there its place is empty.
+        for (zone, at) in [(Some(Zone::at(2, 0.95, 0.5)), 2), (None, 0)] {
+            let mut p = pins();
+            let mut d = Drag::new(&p, None, &app("a")).unwrap();
+            d.aim(zone, false);
+            let held = Drag { tiles: d.tiles.clone(), landing: None, ..d };
+            d.finish(&mut p, "Folder");
+            let l = held.landed(&p).unwrap();
+            assert_eq!((l.landing.as_ref().map(|l| (l.at, l.slot)), l.from), (Some((at, None)), at));
+            assert_eq!([0, 1, 2].map(|i| l.position(i)), [0, 1, 2]);
+        }
+    }
+    #[test]
+    fn a_folder_asks_for_a_name_until_it_has_one() {
+        let mut p = pins();
+        p.group(&app("a"), &app("b"), "New folder");
+        assert!(p.unnamed(1, "New folder") && !p.unnamed(2, "New folder"));
+        p.rename(1, "New folder (3)");
+        assert!(p.unnamed(1, "New folder"));
+        for name in ["Work", "New folder of mine", "New folder (x)"] {
+            p.rename(1, name);
+            assert!(!p.unnamed(1, "New folder"), "{name}");
+        }
+    }
     #[test]
     fn only_a_sustained_hover_groups_and_a_changed_grid_cancels() {
         let mut p = pins();

@@ -15,7 +15,7 @@ use smooth_core::date::Date;
 use smooth_core::start::{Target, Tile, Zone};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -44,6 +44,9 @@ fn strip(i: i32, total: f32, k: f32) -> (f32, f32) {
 fn tile(k: f32) -> f32 {
     (TILE * k).round() / k
 }
+/// A list that takes no more bytes than this is painted as a whole while nobody is waiting: four screens of apps on a fine
+/// screen. It goes when it is closed.
+const WHOLE: f32 = 48e6;
 /// How long a list goes on after a finger has pushed it, in seconds: by then it has lost two thirds of its speed.
 const PUSHED: f32 = 0.3;
 /// How wide the edge is that a list can be dragged by.
@@ -73,8 +76,18 @@ pub struct DragIcon {
 }
 
 impl DragIcon {
+    /// Over a folder, or an app that becomes one, it gets smaller: half of the way to what it will be in there.
     pub fn grouping(&self, on: bool, motion: Motion) {
-        let _ = fade(&self.layer.visual, None, if on { 0.0 } else { 0.85 }, motion.content_in(), Duration::ZERO);
+        let _ = scale(&self.layer.visual, None, if on { 0.6 } else { 1.0 }, motion.follow(), Duration::ZERO);
+    }
+    /// Let go: it moves to its place, with its middle at `to`, and gets as large as it is there.
+    pub fn land(&self, to: (f32, f32), size: f32, k: f32, motion: Motion) {
+        let half = DRAG_SIZE / 2.0;
+        let on = motion.follow().map(|s| Spring::new(s.omega, 1.0));
+        let v = &self.layer.visual;
+        let _ = glide(v, ((to.0 - half) * k).round(), ((to.1 - half) * k).round(), on);
+        let _ = scale(v, None, size / views::start::ICON_SIZE, on, Duration::ZERO);
+        let _ = fade(v, None, 1.0, motion.content_in(), Duration::ZERO);
     }
 
     pub fn move_to(&self, x: f32, y: f32, scale: f32) {
@@ -89,13 +102,69 @@ impl Drop for DragIcon {
     }
 }
 
+/// A tile of the grid while others are moved. Its name and icon travel together.
+struct Pinned {
+    host: ContainerVisual,
+    layer: Layer,
+    r: Rect,
+    group: bool,
+    fold: Option<Fold>,
+}
+/// An app that becomes a folder: it shrinks into its first quarter, and the folder comes up around it. In parts, so that it can
+/// also turn back halfway.
+struct Fold {
+    plate: Layer,
+    app: Layer,
+    /// Where the app is by itself, and how far away its quarter is, in pixels.
+    at: (f32, f32),
+    way: (f32, f32),
+}
+impl Fold {
+    /// In the place of the icon that was painted together with the name so far.
+    fn new(cx: &Cx, host: &ContainerVisual, id: &str, cell: Rect) -> Result<Fold> {
+        use views::start::{app_alone, cell_icon, folder_plate, miniature, ICON_SIZE};
+        let k = cx.scale;
+        let icon = cell_icon(rect(0.0, 0.0, cell.w, cell.h));
+        let part = |size: f32, draw: &dyn Fn(&Ui)| -> Result<Layer> {
+            let l = cx.gfx.layer()?;
+            l.paint(size, size, k, |p| draw(&Ui::new(p, cx.st, cx.ctx)))?;
+            let r = icon.center(size, size);
+            l.visual.SetOffset(Vector3 { X: (r.x * k).round(), Y: (r.y * k).round(), Z: 0.0 })?;
+            l.visual.SetCenterPoint(Vector3 { X: size * k / 2.0, Y: size * k / 2.0, Z: 0.0 })?;
+            host.Children()?.InsertAtTop(&l.visual)?;
+            Ok(l)
+        };
+        let plate = part(DRAG_SIZE, &|ui| folder_plate(ui, ui.p.area().center(ICON_SIZE, ICON_SIZE)))?;
+        plate.visual.SetOpacity(0.0)?;
+        scale(&plate.visual, None, 0.7, None, Duration::ZERO)?;
+        let app = part(ICON_SIZE, &|ui| app_alone(ui, id))?;
+        let first = miniature(icon, 0);
+        // Read from right to left, the first one is on the right.
+        let side = if cx.st.rtl { -k } else { k };
+        Ok(Fold { plate, app, at: ((icon.x * k).round(), (icon.y * k).round()), way: ((first.cx() - icon.cx()) * side, (first.cy() - icon.cy()) * k) })
+    }
+    fn turn(&self, motion: Motion, on: bool) -> Result<()> {
+        use views::start::{ICON_SIZE, MINI};
+        // No bounce: it is one movement, from an app to a folder.
+        let spring = motion.follow().map(|s| Spring::new(s.omega * 0.85, 1.0));
+        let (way, size) = if on { (self.way, MINI / ICON_SIZE) } else { ((0.0, 0.0), 1.0) };
+        glide(&self.app.visual, self.at.0 + way.0, self.at.1 + way.1, spring)?;
+        scale(&self.app.visual, None, size, spring, Duration::ZERO)?;
+        scale(&self.plate.visual, None, if on { 1.0 } else { 0.7 }, spring, Duration::ZERO)?;
+        fade(&self.plate.visual, None, on as u8 as f32, if on { motion.content_in() } else { motion.content_out() }, Duration::ZERO)
+    }
+}
+
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
 struct Body {
     clip: ContainerVisual,
     scroller: ContainerVisual,
-    strips: BTreeMap<i32, Layer>,
+    /// With the pictures that were not there yet when they were painted.
+    strips: BTreeMap<i32, (Layer, HashSet<String>)>,
+    /// What they were painted from, if that can be told.
+    stamp: Option<u64>,
     /// Only during a drag. The tile and its label travel together in the scroller.
-    pins: HashMap<Tile, (Layer, Rect, bool)>,
+    pins: HashMap<Tile, Pinned>,
     hover: Frame,
     ring: Option<Frame>,
     focus: Option<Frame>,
@@ -109,8 +178,10 @@ struct Body {
     scroll: f32,
     /// What was brought into the middle last.
     centre: Option<Rect>,
-    /// A finger has pushed it: when, from where, how fast, and how it comes to rest.
-    pushed: Option<(Instant, f32, f32, Spring)>,
+    /// It is on its way to where it was scrolled to: when it set out, from where, how fast, and how it comes to rest.
+    way: Option<(Instant, f32, f32, Spring)>,
+    /// A finger has pushed it, and can stop it.
+    pushed: bool,
     /// Whose list it is, if it is the list of a day.
     day: Option<Date>,
     /// Read from right to left, so its mark is on the left.
@@ -149,6 +220,7 @@ impl Body {
             clip,
             scroller,
             strips: BTreeMap::new(),
+            stamp: None,
             pins: HashMap::new(),
             hover,
             ring: None,
@@ -160,57 +232,47 @@ impl Body {
             total,
             scroll: 0.0,
             centre: None,
-            pushed: None,
+            way: None,
+            pushed: false,
             day,
             rtl: cx.st.rtl,
             out: Out::default(),
         })
     }
+    /// Where it is right now, and how fast it goes.
+    fn at(&self) -> (f32, f32) {
+        self.way.map_or((self.scroll, 0.0), |(since, from, speed, spring)| spring.sample(from, speed, self.scroll, since.elapsed().as_secs_f32()))
+    }
+    /// The number of the last strip.
+    fn last(&self, k: f32) -> i32 {
+        ((self.total / tile(k)).ceil() as i32 - 1).max(0)
+    }
+    /// The strips that can be seen, or will be on the way to where it goes.
+    fn near(&self, k: f32) -> (i32, i32) {
+        let (tile, last, at) = (tile(k), self.last(k), self.at().0);
+        let from = (((at.min(self.scroll) - tile * 0.5) / tile).floor() as i32).clamp(0, last);
+        let to = (((at.max(self.scroll) + self.area.h + tile * 0.5) / tile).floor() as i32).clamp(0, last);
+        (from, to)
+    }
+    /// Is it short enough to be there as a whole? Then nothing has to be painted while it scrolls.
+    fn whole(&self, k: f32) -> bool {
+        self.area.w * self.total * k * k * 4.0 < WHOLE
+    }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
-        let tile = tile(k);
-        let last = ((self.total / tile).ceil() as i32 - 1).max(0);
-        // All that comes past on the way.
-        let (top, end) = self.pushed.filter(|p| p.0.elapsed().as_secs() < 2).map_or((self.scroll, self.scroll), |p| (p.1.min(self.scroll), p.1.max(self.scroll)));
-        let from = (((top - tile * 0.5) / tile).floor() as i32).clamp(0, last);
-        let to = (((end + self.area.h + tile * 0.5) / tile).floor() as i32).clamp(0, last);
+        let (from, to) = self.near(k);
         let kids = self.scroller.Children()?;
-        self.strips.retain(|i, l| {
-            let keep = (from - !again as i32..=to + !again as i32).contains(i);
+        let whole = self.whole(k);
+        self.strips.retain(|i, (l, _)| {
+            let keep = (from - !again as i32..=to + !again as i32).contains(i) || whole && !again;
             if !keep {
                 let _ = kids.Remove(&l.visual);
             }
             keep
         });
         for i in from..=to {
-            if self.strips.contains_key(&i) && !again {
-                continue;
-            }
-            let (y, h) = strip(i, self.total, k);
-            let fresh = !self.strips.contains_key(&i);
-            if fresh {
-                self.strips.insert(i, cx.gfx.layer()?);
-            }
-            let l = &self.strips[&i];
-            let out = &mut self.out;
-            l.paint(self.area.w, h, k, |p| {
-                p.inner(rect(0.0, -y, self.area.w, self.total), |p| {
-                    let mut ui = Ui::new(p, cx.st, cx.ctx);
-                    if self.day.is_some() {
-                        views::day(&mut ui);
-                    } else {
-                        views::body(&mut ui, w);
-                    }
-                    *out = ui.done();
-                })
-            })?;
-            if fresh {
-                let top = (y * k).round();
-                l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
-                if self.limit() > 0.0 {
-                    soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, 26.0 * k)?;
-                }
-                kids.InsertAtBottom(&l.visual)?;
+            if again || !self.strips.contains_key(&i) {
+                self.paint_strip(cx, w, i)?;
             }
         }
         if !self.pins.is_empty() || !self.out.pin_cells.is_empty() && cx.st.pin_drag.is_some() {
@@ -247,6 +309,66 @@ impl Body {
         }
         Ok(())
     }
+    fn paint_strip(&mut self, cx: &Cx, w: &What, i: i32) -> Result<()> {
+        let k = cx.scale;
+        let (y, h) = strip(i, self.total, k);
+        let fresh = !self.strips.contains_key(&i);
+        if fresh {
+            self.strips.insert(i, (cx.gfx.layer()?, HashSet::new()));
+        }
+        cx.st.missed.borrow_mut().clear();
+        let l = &self.strips[&i].0;
+        let out = &mut self.out;
+        l.paint(self.area.w, h, k, |p| {
+            p.inner(rect(0.0, -y, self.area.w, self.total), |p| {
+                let mut ui = Ui::new(p, cx.st, cx.ctx);
+                if self.day.is_some() {
+                    views::day(&mut ui);
+                } else {
+                    views::body(&mut ui, w);
+                }
+                *out = ui.done();
+            })
+        })?;
+        if fresh {
+            let top = (y * k).round();
+            l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
+            if self.limit() > 0.0 {
+                soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, 26.0 * k)?;
+            }
+            self.scroller.Children()?.InsertAtBottom(&l.visual)?;
+        }
+        self.strips.get_mut(&i).unwrap().1 = cx.st.missed.take();
+        Ok(())
+    }
+    /// Some pictures have come. Only where one of them was missing has to be painted again, and out of sight not now.
+    fn fill_in(&mut self, cx: &Cx, w: &What) -> Result<()> {
+        let (from, to) = self.near(cx.scale);
+        let kids = self.scroller.Children()?;
+        let late: Vec<i32> = self.strips.iter().filter(|(_, s)| cx.st.came(&s.1)).map(|s| *s.0).collect();
+        for i in late {
+            if (from..=to).contains(&i) {
+                self.paint_strip(cx, w, i)?;
+            } else if let Some((l, _)) = self.strips.remove(&i) {
+                kids.Remove(&l.visual)?;
+            }
+        }
+        Ok(())
+    }
+    /// Paint one more strip before anybody scrolls there. Returns whether there are others.
+    fn ahead(&mut self, cx: &Cx, w: &What) -> Result<bool> {
+        if !self.whole(cx.scale) {
+            return Ok(false);
+        }
+        let (from, to) = self.near(cx.scale);
+        let far = |i: &i32| (from - i).max(i - to);
+        let mut left: Vec<i32> = (0..=self.last(cx.scale)).filter(|i| !self.strips.contains_key(i)).collect();
+        left.sort_by_key(far);
+        if let Some(i) = left.first() {
+            self.paint_strip(cx, w, *i)?;
+        }
+        Ok(left.len() > 1)
+    }
     /// Come up into its place.
     fn rise(&self, cx: &Cx, after: Duration) -> Result<()> {
         let (y, on) = (px(self.area, cx.scale).y, cx.motion.panel());
@@ -261,7 +383,7 @@ impl Body {
         if to == self.scroll {
             return Ok(());
         }
-        self.scroll = to;
+        (self.scroll, self.way) = (to, None);
         self.paint(cx, w, false)?;
         let spring = cx.motion.follow().filter(|_| before.is_some()).map(|s| Spring::new(s.omega * 0.6, 1.0));
         glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
@@ -280,38 +402,68 @@ impl Body {
                     continue;
                 }
                 let r = px(cell, cx.scale);
-                let group = d.target == Target::Group(i);
-                let previous = old.remove(tile);
+                // Once it is let go, the app below has become the folder.
+                let new = d.landing.as_ref().filter(|l| l.at == i).and_then(|l| l.was.as_ref());
+                let group = d.target == Target::Group(i) || new.is_some();
+                let previous = old.remove(new.unwrap_or(tile));
                 let fresh = previous.is_none();
-                let (layer, prev, was_group) = match previous {
-                    Some(l) => l,
+                let mut p = match previous {
+                    Some(p) => p,
                     None => {
-                        let l = cx.gfx.layer()?;
-                        kids.InsertAtTop(&l.visual)?;
+                        let (host, layer) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
+                        host.Children()?.InsertAtTop(&layer.visual)?;
+                        kids.InsertAtTop(&host)?;
                         let start = px(self.out.pin_cells.get(i).copied().unwrap_or(cell), cx.scale);
-                        glide(&l.visual, start.x, start.y, None)?;
-                        l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: r.h / 2.0, Z: 0.0 })?;
-                        (l, start, false)
+                        glide(&host, start.x, start.y, None)?;
+                        layer.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: r.h / 2.0, Z: 0.0 })?;
+                        Pinned { host, layer, r: start, group: false, fold: None }
                     }
                 };
-                if fresh || was_group != group || layer.stale() || prev.w != r.w || prev.h != r.h {
-                    layer.paint(cell.w, cell.h, cx.scale, |p| {
-                        let ui = Ui::new(p, cx.st, cx.ctx);
-                        views::start::paint_tile(&ui, ui.p.area(), tile, d.preview(i));
-                    })?;
+                let same = p.r.w == r.w && p.r.h == r.h && !p.layer.stale();
+                match new.unwrap_or(tile) {
+                    // What it shows by itself: its name changes with it, and the rest are layers of their own from then on.
+                    Tile::App(id) if group != p.group || p.fold.is_some() => {
+                        if p.fold.is_none() || !same {
+                            if let Some(f) = p.fold.take() {
+                                p.host.Children()?.Remove(&f.plate.visual)?;
+                                p.host.Children()?.Remove(&f.app.visual)?;
+                            }
+                            p.fold = Some(Fold::new(cx, &p.host, id, cell)?);
+                        }
+                        if group != p.group || !same {
+                            p.layer.paint(cell.w, cell.h, cx.scale, |p| {
+                                let ui = Ui::new(p, cx.st, cx.ctx);
+                                match tile {
+                                    Tile::Folder(_) => views::start::folder_name(&ui, tile),
+                                    Tile::App(_) => views::start::label(&ui, id, group),
+                                }
+                            })?;
+                            fade(&p.layer.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                            p.fold.as_ref().unwrap().turn(cx.motion, group)?;
+                        }
+                    }
+                    _ => {
+                        if fresh || !same {
+                            p.layer.paint(cell.w, cell.h, cx.scale, |p| {
+                                let ui = Ui::new(p, cx.st, cx.ctx);
+                                views::start::paint_tile(&ui, ui.p.area(), tile, None);
+                            })?;
+                        }
+                        // A folder comes towards what is about to go into it.
+                        if group != p.group {
+                            scale(&p.layer.visual, None, if group { 1.08 } else { 1.0 }, cx.motion.follow(), Duration::ZERO)?;
+                        }
+                    }
                 }
-                if prev != r {
-                    glide(&layer.visual, r.x, r.y, cx.motion.follow())?;
+                if p.r != r {
+                    glide(&p.host, r.x, r.y, cx.motion.follow())?;
                 }
-                if group && !was_group {
-                    scale(&layer.visual, Some(0.62), 1.0, cx.motion.bounce(), Duration::ZERO)?;
-                    fade(&layer.visual, Some(0.45), 1.0, cx.motion.content_in(), Duration::ZERO)?;
-                }
-                self.pins.insert(tile.clone(), (layer, r, group));
+                (p.r, p.group) = (r, group);
+                self.pins.insert(tile.clone(), p);
             }
         }
-        for (layer, ..) in old.into_values() {
-            kids.Remove(&layer.visual)?;
+        for p in old.into_values() {
+            kids.Remove(&p.host)?;
         }
         Ok(())
     }
@@ -352,7 +504,9 @@ impl Body {
         if to == self.scroll {
             return Ok(());
         }
-        (self.scroll, self.pushed) = (to, None);
+        let (at, speed) = self.at();
+        self.way = spring.map(|s| (Instant::now(), at, speed, s));
+        (self.scroll, self.pushed) = (to, false);
         self.paint(cx, w, false)?;
         glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
         self.mark(cx.scale, spring)?;
@@ -360,13 +514,14 @@ impl Body {
     }
     /// Go on as fast as a finger has pushed it, slower and slower, and no further than there is.
     fn push(&mut self, cx: &Cx, w: &What, speed: f32) -> Result<()> {
-        let (was, to) = (self.scroll, (self.scroll + speed * PUSHED).clamp(0.0, self.limit()));
+        let was = self.scroll;
+        let to = (was + speed * PUSHED).clamp(0.0, self.limit());
         if (to - was).abs() < 1.0 || cx.motion.reduced {
             return Ok(());
         }
         // With this one it neither jerks when the finger lifts nor runs over the end.
         let spring = Spring::new(speed / (to - was), 1.0);
-        (self.scroll, self.pushed) = (to, Some((Instant::now(), was, speed, spring)));
+        (self.scroll, self.way, self.pushed) = (to, Some((Instant::now(), was, speed, spring)), true);
         self.paint(cx, w, false)?;
         push(&self.scroller, -(to * cx.scale).round(), -speed * cx.scale, spring)?;
         self.mark(cx.scale, Some(spring))?;
@@ -374,13 +529,15 @@ impl Body {
     }
     /// A finger has come down on it. If it is still on its way, it stays where it is.
     fn stop(&mut self, cx: &Cx, w: &What) -> Result<bool> {
-        let Some((since, from, speed, spring)) = self.pushed else { return Ok(false) };
-        let at = spring.sample(from, speed, self.scroll, since.elapsed().as_secs_f32()).0;
+        if !self.pushed {
+            return Ok(false);
+        }
+        let at = self.at().0;
         let far = (at - self.scroll).abs() > 2.0;
         if far {
             self.go(cx, w, at, None)?;
         }
-        self.pushed = None;
+        (self.way, self.pushed) = (None, false);
         Ok(far)
     }
     /// Show for a moment where we are.
@@ -397,7 +554,7 @@ impl Body {
     }
     /// Begin where the page before this one had got to.
     fn resume(&mut self, cx: &Cx, w: &What, at: f32) -> Result<()> {
-        self.scroll = at.clamp(0.0, self.limit());
+        (self.scroll, self.way) = (at.clamp(0.0, self.limit()), None);
         self.paint(cx, w, false)?;
         glide(&self.scroller, 0.0, -(self.scroll * cx.scale).round(), None)?;
         self.mark(cx.scale, None)
@@ -769,6 +926,8 @@ pub struct Page {
     root: ContainerVisual,
     above: ContainerVisual,
     chrome: Layer,
+    /// Pictures that were not there when that was painted.
+    missed: HashSet<String>,
     size: Rect,
     body: Option<Body>,
     /// The list of the day, which scrolls apart from the other one.
@@ -817,6 +976,7 @@ impl Page {
             root,
             above,
             chrome,
+            missed: HashSet::new(),
             size: Rect::default(),
             body: None,
             day: None,
@@ -876,7 +1036,13 @@ impl Page {
                     if let Some(old) = was {
                         self.retire(cx, old)?;
                     }
-                } else if let Some(old) = was {
+                } else if let Some(mut old) = was {
+                    // What moves there goes on, although the list has become shorter.
+                    for (t, p) in std::mem::take(&mut old.pins) {
+                        old.scroller.Children()?.Remove(&p.host)?;
+                        b.scroller.Children()?.InsertAtTop(&p.host)?;
+                        b.pins.insert(t, p);
+                    }
                     b.scroll = if old.day == day { old.scroll.clamp(0.0, b.limit()) } else { 0.0 };
                     if old.day == day {
                         self.drop_part(&old.clip);
@@ -890,7 +1056,14 @@ impl Page {
                 b
             }
         };
-        b.paint(cx, w, true)?;
+        // A bubble has come or gone, somebody writes, the list of apps was read again: mostly nothing here is different.
+        let stamp = views::stamp(cx.st, w);
+        let same = stamp.is_some() && b.stamp == stamp && !b.strips.is_empty() && b.strips.values().all(|s| !s.0.stale());
+        b.stamp = stamp;
+        if same {
+            b.fill_in(cx, w)?;
+        }
+        b.paint(cx, w, !same)?;
         b.middle(cx, w)?;
         Ok(Some(b))
     }
@@ -939,11 +1112,13 @@ impl Page {
             self.part_out(cx, self.root.clone(), old.visual.cast()?, true)?;
         }
         let mut out = Out::default();
+        cx.st.missed.borrow_mut().clear();
         self.chrome.paint(at.w, at.h, k, |p| {
             let mut ui = Ui::new(p, cx.st, cx.ctx);
             views::draw(&mut ui, w);
             out = ui.done();
         })?;
+        self.missed = cx.st.missed.take();
         self.out = out;
         if sized && pill && !self.out.pieces.is_empty() {
             // What has no place of its own is at the end or at the lower edge, and stays there.
@@ -1404,8 +1579,33 @@ impl Page {
         let layer = cx.gfx.layer()?;
         layer.paint(DRAG_SIZE, DRAG_SIZE, cx.scale, |p| views::start::drag_icon(&Ui::new(p, cx.st, cx.ctx), tile))?;
         layer.visual.SetOpacity(0.85)?;
+        let half = DRAG_SIZE * cx.scale / 2.0;
+        layer.visual.SetCenterPoint(Vector3 { X: half, Y: half, Z: 0.0 })?;
         self.above.Children()?.InsertAtTop(&layer.visual)?;
         Ok(DragIcon { host: self.above.clone(), layer })
+    }
+    /// The middle of the place a pin comes to on this page, and how large its icon is there.
+    pub fn pin_place(&self, l: &smooth_core::start::Landing) -> Option<((f32, f32), f32)> {
+        use views::start::{cell_icon, miniature, ICON_SIZE, MINI, MINIS};
+        let b = self.body.as_ref()?;
+        let icon = cell_icon(*b.out.pin_cells.get(l.at)?).offset(b.area.x, b.area.y - b.scroll);
+        Some(match l.slot {
+            None => (icon.center_point(), ICON_SIZE),
+            Some(i) if i < MINIS => {
+                let (x, y) = miniature(icon, i).center_point();
+                ((if b.rtl { 2.0 * icon.cx() - x } else { x }, y), MINI)
+            }
+            // There is no room to show it.
+            Some(_) => (icon.center_point(), 1.0),
+        })
+    }
+    /// Is there something of the list that `ahead` would paint?
+    pub fn unpainted(&self, k: f32) -> bool {
+        self.body.as_ref().is_some_and(|b| b.whole(k) && b.strips.len() <= b.last(k) as usize)
+    }
+    /// Paint a part of the list that nobody has scrolled to yet. Returns whether there is more of it.
+    pub fn ahead(&mut self, cx: &Cx, w: &What) -> Result<bool> {
+        self.body.as_mut().map_or(Ok(false), |b| b.ahead(cx, w))
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {
@@ -1576,7 +1776,7 @@ impl Page {
     /// the other one from anywhere on the page.
     pub fn scroll(&mut self, cx: &Cx, w: &What, at: Option<(f32, f32)>, turn: crate::win::Wheel) -> Result<bool> {
         // A touchpad brings its own momentum. With a spring on top the list would trail behind the fingers.
-        let spring = cx.motion.follow().filter(|_| !turn.fine).map(|s| Spring::new(s.omega, 1.0));
+        let spring = cx.motion.scroll().filter(|_| !turn.fine);
         match self.list(at) {
             Some(b) => b.go(cx, w, b.scroll + turn.distance(crate::win::wheel_lines(), b.area.h), spring).map(|_| true),
             None => Ok(false),
@@ -1753,6 +1953,11 @@ impl Surface {
             let left = was.leave(out);
             self.old.push((was, Instant::now() + out));
             entered.and(left)?;
+        } else if !sized && !other && dirty & views::topics(what) == views::topic::ICONS && *what == What::Start && !cx.st.came(&self.page.missed) {
+            // They come one after the other while somebody scrolls.
+            if let Some(b) = &mut self.page.body {
+                b.fill_in(cx, what)?;
+            }
         } else if sized || other || dirty & views::topics(what) != 0 {
             self.page.paint(cx, &self.glass, what, r, false)?;
         }
