@@ -3,6 +3,46 @@
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 <p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
 
+> [!NOTE]
+> **This is a modified version of [Smooth by fursonek and contributors](https://github.com/fursonek/smooth)**, based on 0.7.1 and changed in
+> December 2026 and January 2027. It is not the original, and its authors do not support it: please do not report to them what is wrong here.
+> The ideas and the testing are by [tuanairesearch](https://github.com/tuanairesearch); the code of the changes was written by an AI (Claude).
+> [Tiếng Việt](README.vi.md)
+
+## What is different here
+
+For people who work with music on: a calm dynamic island, and a Start menu that is quick to read.
+
+**The island**
+
+- It can stand at the top of the screen and opens downwards. *Settings → Islands → Pill → At the top of the screen*.
+- Music and a timer are both in sight. Volume, Caps Lock and "Copied" only borrow the middle for a moment.
+- Long lines of lyrics get more rows, and the pill grows with them. The player has a key to repeat.
+- Screenshots and what was dropped wait on it until they are dragged away or deleted.
+- Messages from [Zalo](https://zalo.me) show there instead of in its own pop-up, and their number on its icon. They are read from that
+  pop-up on your computer and sent nowhere. On at first; *Settings → Notifications → Zalo* has *Only the name* and *Off*.
+
+**Start**
+
+- All apps have a page of their own beside the pins and the recent files.
+- It can be pulled taller by its edge. The pins scroll, the recent files stay below them.
+- An app dropped on another shrinks into a folder with it, and the new folder asks for its name.
+- Long lists scroll without gaps, and pictures are there before you get to them.
+
+**The rest**
+
+- The calendar rolls up and down like the one of Windows, and looking at another month does not change the chosen day.
+- Panels close when the pointer goes away, and can be pinned.
+- A small clock can stay in the corner while the bar is hidden.
+
+There is no ready-made program here yet. To build it, get [Rust](https://rustup.rs) and the Visual Studio C++ build tools, and run
+`cargo build --release`; the program is then in `target\release`. `smooth.exe --try` starts it beside the normal taskbar.
+Updates are looked for in this repository, not in the original one, whose versions have none of this.
+
+All that follows is from the original. Its download links lead to the original program, without these changes.
+
+---
+
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
