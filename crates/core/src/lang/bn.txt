@@ -25,6 +25,7 @@
 @add_timer = টাইমার
 @add_tonight = আজ রাতে, আজ সন্ধ্যায়
 window|windows = উইন্ডো
+message|messages = বার্তা
 agent waits for you|agents wait for you = এজেন্ট তোমার জন্য অপেক্ষা করছে
 agent at work|agents at work = এজেন্ট কাজ করছে
 item|items = আইটেম
@@ -960,3 +961,7 @@ Repeat is off = রিপিট বন্ধ
 Everything repeats = সব রিপিট হচ্ছে
 This song repeats = এই গান রিপিট হচ্ছে
 Clock in the corner while the bar is hidden = বার লুকানো থাকলে কোণে ঘড়ি
+Instead of in its own pop-up = এর নিজস্ব পপ-আপের বদলে
+Only the name = শুধু নাম
+Whole message = পুরো বার্তা
+New message = নতুন বার্তা

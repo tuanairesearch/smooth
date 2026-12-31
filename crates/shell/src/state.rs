@@ -9,7 +9,7 @@ use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::habits::Habits;
-use smooth_core::i18n::{self, tr};
+use smooth_core::i18n::{self, comma, tr};
 use smooth_core::ics::Event;
 use smooth_core::jumps::Group;
 use smooth_core::lyrics::{self, Line};
@@ -321,6 +321,8 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
+    /// To the messages that wait on the pill.
+    Letters,
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
@@ -473,6 +475,38 @@ impl Timer {
         if let Some(t) = self.paused.take() {
             self.ends = if self.counts_up() { Timer::up(t).ends } else { Instant::now() + t };
         }
+    }
+}
+
+/// Messages of an app that were told, and that nobody has looked at in the app since.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Letters {
+    pub app: String,
+    /// Who has written, and how often.
+    from: Vec<(String, u32)>,
+}
+impl Letters {
+    /// One more. Returns how many there are from the same one.
+    pub fn add(&mut self, app: &str, who: &str) -> u32 {
+        if self.app != app {
+            *self = Self { app: app.into(), from: vec![] };
+        }
+        let i = self.from.iter().position(|f| f.0 == who).unwrap_or_else(|| {
+            self.from.push((who.into(), 0));
+            self.from.len() - 1
+        });
+        self.from[i].1 += 1;
+        self.from[i].1
+    }
+    /// Somebody has seen what this one wrote.
+    pub fn seen(&mut self, who: &str) {
+        self.from.retain(|f| f.0 != who);
+    }
+    pub fn count(&self) -> u32 {
+        self.from.iter().map(|f| f.1).sum()
+    }
+    pub fn names(&self) -> String {
+        self.from.iter().map(|f| f.0.as_str()).collect::<Vec<_>>().join(comma())
     }
 }
 
@@ -708,6 +742,8 @@ pub struct State {
     /// The sender whose notifications are all listed.
     pub unfolded: Option<String>,
     pub toast: Option<Toast>,
+    /// What came in Zalo while nobody looked. Never without any.
+    pub letters: Option<Letters>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -928,6 +964,7 @@ impl State {
             notes_denied: false,
             unfolded: None,
             toast: None,
+            letters: None,
             code: None,
             shot: None,
             volume_until: None,
@@ -1444,7 +1481,7 @@ impl State {
     }
     /// Whether the pill stays off the bar, as it has nothing to say.
     pub fn pill_away(&self, monitor: isize) -> bool {
-        self.cfg.pill.at_rest == AtRest::Nothing && self.pill(monitor) == Pill::Idle && self.shelved().is_empty()
+        self.cfg.pill.at_rest == AtRest::Nothing && self.pill(monitor) == Pill::Idle && self.shelved().is_empty() && self.waiting().is_none()
     }
     /// What waits on the pill, the newest first. What is gone from the list is gone from there. An upright bar has no room for it.
     pub fn shelved(&self) -> Vec<&StashItem> {
@@ -1452,6 +1489,10 @@ impl State {
             return vec![];
         }
         self.shelf.iter().rev().filter_map(|id| self.stash.get(*id)).collect()
+    }
+    /// The messages that wait on the pill. An upright bar has no room for them.
+    pub fn waiting(&self) -> Option<&Letters> {
+        self.letters.as_ref().filter(|_| !self.cfg.bar.edge.upright())
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {
@@ -1955,6 +1996,27 @@ pub mod tests {
         assert_eq!(shown(Previews::Always), [false, true, true]);
         assert_eq!(shown(Previews::Several), [false, false, true]);
         assert_eq!(shown(Previews::Never), [false; 3]);
+    }
+    #[test]
+    fn messages_wait_until_somebody_has_seen_them() {
+        let mut l = Letters::default();
+        assert_eq!([l.add("Z", "Mai"), l.add("Z", "Lan"), l.add("Z", "Mai")], [1, 1, 2]);
+        assert_eq!((l.count(), l.names()), (3, format!("Mai{}Lan", comma())));
+        l.seen("Mai");
+        assert_eq!((l.count(), l.names()), (1, "Lan".into()));
+        l.seen("Lan");
+        assert_eq!(l.count(), 0);
+        // Another app starts over.
+        l.add("Z", "Mai");
+        assert_eq!((l.add("Y", "Mai"), l.count(), l.app.as_str()), (1, 1, "Y"));
+        // The pill is there for them, even if it is to show nothing.
+        let mut st = with(vec![]);
+        st.cfg.pill.at_rest = AtRest::Nothing;
+        assert!(st.pill_away(1));
+        st.letters = Some(l);
+        assert!(!st.pill_away(1) && st.waiting().is_some());
+        st.cfg.bar.edge = smooth_core::config::Edge::Left;
+        assert!(st.waiting().is_none(), "no room beside the windows");
     }
     #[test]
     fn an_app_wears_the_badge_of_one_of_its_windows() {

@@ -26,6 +26,7 @@
 @add_plain = στις, στη
 @add_tonight = απόψε, αποψε
 window|windows = παράθυρο|παράθυρα
+message|messages = μήνυμα|μηνύματα
 agent waits for you|agents wait for you = πράκτορας σε περιμένει|πράκτορες σε περιμένουν
 agent at work|agents at work = πράκτορας εργάζεται|πράκτορες εργάζονται
 item|items = στοιχείο|στοιχεία
@@ -961,3 +962,7 @@ Repeat is off = Η επανάληψη είναι ανενεργή
 Everything repeats = Επαναλαμβάνονται όλα
 This song repeats = Επαναλαμβάνεται αυτό το τραγούδι
 Clock in the corner while the bar is hidden = Ρολόι στη γωνία όσο η γραμμή είναι κρυμμένη
+Instead of in its own pop-up = Αντί για το δικό του αναδυόμενο παράθυρο
+Only the name = Μόνο το όνομα
+Whole message = Ολόκληρο το μήνυμα
+New message = Νέο μήνυμα

@@ -67,6 +67,7 @@ pub enum Msg {
     Notes(os::notify::Event),
     Tray(os::tray::Event),
     Numbers(os::badges::Numbers),
+    Zalo(os::zalo::Event),
     Windows(os::wins::Change),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),

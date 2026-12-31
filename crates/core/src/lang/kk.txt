@@ -27,6 +27,7 @@
 @add_midday = түсте
 @add_tonight = бүгін кешке
 window|windows = терезе
+message|messages = хабар
 agent waits for you|agents wait for you = агент сізді күтіп тұр
 agent at work|agents at work = агент жұмыс істеп жатыр
 item|items = элемент
@@ -962,3 +963,7 @@ Repeat is off = Қайталау өшірулі
 Everything repeats = Барлығы қайталанады
 This song repeats = Осы ән қайталанады
 Clock in the corner while the bar is hidden = Тақта жасырын кезде бұрыштағы сағат
+Instead of in its own pop-up = Өз қалқымалы терезесінің орнына
+Only the name = Тек аты
+Whole message = Толық хабар
+New message = Жаңа хабар

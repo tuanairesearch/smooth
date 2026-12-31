@@ -587,6 +587,27 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                             _ => {}
                         }
                     }
+                    // Somebody has written in Zalo, just now or a while ago.
+                    "letter" | "letter-long" | "letter-more" | "letters" | "letters-music" | "letters-timer" => {
+                        let app = st.tasks.iter().find(|t| !t.windows.is_empty()).map_or(String::new(), |t| t.id.clone());
+                        let l = st.letters.get_or_insert_default();
+                        for who in ["Mai Anh", "Mai Anh", "Lan"] {
+                            l.add(&app, who);
+                        }
+                        let body = if mode == "letter-long" { "The photos of the lighthouse are in the shared folder now, have a look at them before we meet on Saturday" } else { "See you at eight" };
+                        let round = (0..64 * 64).flat_map(|i| [120 + (i / 64) as u8 * 2, 90, 200 - (i % 64) as u8 * 2, 255]).collect();
+                        st.icons.borrow_mut().insert(format!("{}{}", crate::icons::FACE, crate::icons::LETTER), Some(Bitmap::new(64, 64, round)));
+                        let face = Some(smooth_core::toast::Face { path: crate::icons::LETTER.into(), round: true });
+                        let source = (mode == "letter-more").then(|| smooth_core::i18n::plural(3, "message", "messages"));
+                        let click = Some(smooth_core::toast::Click::Popup);
+                        let note = os::notify::Note { app: st.app_name(&app), aumid: app, title: "Mai Anh".into(), body: body.into(), face, source, click, ..st.notes[0].clone() };
+                        match mode {
+                            "letters" => quiet(st),
+                            "letters-music" => {}
+                            "letters-timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
+                            _ => st.toast = Some(Toast { note, until: soon, to: To::Sender }),
+                        }
+                    }
                     "volume" => st.volume_until = Some(soon),
                     "louder" => (st.volume_until, st.louder) = (Some(soon), st.tasks.iter().find(|t| !t.windows.is_empty()).map(|t| (t.id.clone(), 0.4))),
                     "keyboard" => st.keyboard_until = Some(soon),

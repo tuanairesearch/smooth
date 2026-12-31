@@ -23,6 +23,7 @@
 @add_seconds = с, сек, секунда, секунду, секунды, секунд
 @add_timer = таймер
 window|windows = окно|окна|окон
+message|messages = сообщение|сообщения|сообщений
 agent waits for you|agents wait for you = агент ждёт вас|агента ждут вас|агентов ждут вас
 agent at work|agents at work = агент работает|агента работают|агентов работают
 item|items = элемент|элемента|элементов
@@ -958,3 +959,7 @@ Repeat is off = Повтор выключен
 Everything repeats = Повторяется всё
 This song repeats = Повторяется эта песня
 Clock in the corner while the bar is hidden = Часы в углу, пока панель скрыта
+Instead of in its own pop-up = Вместо его собственного окна
+Only the name = Только имя
+Whole message = Всё сообщение
+New message = Новое сообщение

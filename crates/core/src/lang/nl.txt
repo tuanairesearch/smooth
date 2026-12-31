@@ -27,6 +27,7 @@
 @add_midday = twaalf uur
 @add_tonight = vanavond
 window|windows = venster|vensters
+message|messages = bericht|berichten
 agent waits for you|agents wait for you = agent wacht op je|agents wachten op je
 agent at work|agents at work = agent aan het werk|agents aan het werk
 item|items = item|items
@@ -962,3 +963,7 @@ Repeat is off = Herhalen staat uit
 Everything repeats = Alles wordt herhaald
 This song repeats = Dit nummer wordt herhaald
 Clock in the corner while the bar is hidden = Klok in de hoek terwijl de balk verborgen is
+Instead of in its own pop-up = In plaats van in de eigen pop-up
+Only the name = Alleen de naam
+Whole message = Hele bericht
+New message = Nieuw bericht

@@ -26,6 +26,7 @@
 @add_plain = kl, kl., klokken
 @add_tonight = i aften
 window|windows = vindue|vinduer
+message|messages = besked|beskeder
 agent waits for you|agents wait for you = agent venter på dig|agenter venter på dig
 agent at work|agents at work = agent arbejder|agenter arbejder
 item|items = element|elementer
@@ -961,3 +962,7 @@ Repeat is off = Gentagelse er slået fra
 Everything repeats = Alt gentages
 This song repeats = Denne sang gentages
 Clock in the corner while the bar is hidden = Ur i hjørnet, mens linjen er skjult
+Instead of in its own pop-up = I stedet for i dens eget pop op-vindue
+Only the name = Kun navnet
+Whole message = Hele beskeden
+New message = Ny besked

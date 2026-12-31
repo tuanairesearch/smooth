@@ -1,7 +1,7 @@
 //! The program: one thread that waits, hears what happened, changes the state and repaints
 //! what the change touched. Between events it sleeps.
 use crate::ask::Audience;
-use crate::icons::FACE;
+use crate::icons::{FACE, LETTER};
 use crate::jobs::{self, Link, Loader, Msg};
 use crate::overlay::{floats, in_the_middle, with_pill, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
@@ -16,22 +16,25 @@ use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
     Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Zalo,
 };
 use smooth_core::edit::TextBox;
-use smooth_core::i18n::{comma, pair, tr};
+use smooth_core::i18n::{comma, pair, plural, tr};
 use smooth_core::jumps::{has_recent, Group};
 use smooth_core::leave::Leaving;
 use smooth_core::lyrics::{self, Song};
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
+use smooth_core::toast::{Click, Face};
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
 use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
+use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins, zalo};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -241,6 +244,8 @@ pub struct Services {
     pub notes: Option<Sender<notify::Cmd>>,
     /// The same for the numbers on the icons.
     pub badges: Option<Sender<notify::Cmd>>,
+    /// And for the pop-ups of Zalo.
+    pub zalo: Option<Sender<zalo::Cmd>>,
     pub keyboard: Option<Sender<keyboard::Ask>>,
     pub desks: Option<os::desks::Watch>,
     pub light: Sender<power::Cmd>,
@@ -478,6 +483,7 @@ impl App {
             net: net::start(link.post(Msg::Net), link.post(|()| Msg::Device)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             badges: st.cfg.bar.badges.then(|| badges::start(link.post(Msg::Numbers))),
+            zalo: None,
             keyboard: None,
             desks: None,
             light: power::brightness(link.post(Msg::Screens)),
@@ -602,6 +608,7 @@ impl App {
         a.take_over();
         // Everything else arrives while the bar is already there.
         a.banners();
+        a.watch_zalo();
         wins::watch(a.link.post(Msg::Windows));
         wins::watch_xbox(a.link.post(Msg::Xbox));
         os::privacy::watch(a.link.post(Msg::InUse));
@@ -981,6 +988,12 @@ impl App {
                 // A card stays while it is pointed at.
                 if let (Some(t), Some((_, Slot::Note, _))) = (&mut self.st.toast, self.hover) {
                     t.until = t.until.max(now + Duration::from_secs(1));
+                }
+                // So does a message from a person, in the pill too.
+                if let (Some(t), Some((_, Slot::Bar(Island::Pill), _))) = (&mut self.st.toast, self.hover) {
+                    if t.note.click == Some(Click::Popup) {
+                        t.until = t.until.max(now + Duration::from_secs(1));
+                    }
                 }
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
                     self.st.toast = None;
@@ -1570,6 +1583,10 @@ impl App {
             if let Some(id) = self.st.owner.get(&h) {
                 self.st.blinking.remove(id);
             }
+            if self.st.letters.is_some() && zalo::owns(h) {
+                self.st.letters = None;
+                self.dirty |= topic::NOTES;
+            }
             self.dirty |= topic::APPS;
         }
         // The time goes to the browser, not to a profile that may be gone tomorrow.
@@ -1713,6 +1730,7 @@ impl App {
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
+            Msg::Zalo(e) => self.zalo(e),
             Msg::Numbers(n) => {
                 st.numbers = n;
                 self.dirty |= topic::APPS;
@@ -3149,7 +3167,7 @@ impl App {
                 }
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
-                self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
+                self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| p.starts_with(LETTER) || notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.mutes(n)).cloned().collect();
                 for n in fresh.into_iter().rev() {
                     self.toast(n);
@@ -3165,6 +3183,75 @@ impl App {
         if wins::NO_BANNERS.swap(off, Relaxed) && !off {
             wins::let_banner();
         }
+    }
+    /// Read the pop-ups of Zalo as long as the pill tells what they say, and otherwise leave them alone.
+    fn watch_zalo(&mut self) {
+        let cfg = &self.st.cfg;
+        let below = if cfg.pill_up() { cfg.bar.distance + views::bar::PILL_H + crate::layout::GAP } else { 0.0 };
+        zalo::BELOW.store(below.round() as i32, Relaxed);
+        let on = cfg.reads_zalo() && !self.run.trial && !self.run.hands_off;
+        if on && self.to.zalo.is_none() {
+            self.to.zalo = Some(zalo::start(self.link.post(Msg::Zalo)));
+        } else if !on {
+            self.leave_zalo();
+        }
+    }
+    fn leave_zalo(&mut self) {
+        if let Some(to) = self.to.zalo.take() {
+            let _ = to.send(zalo::Cmd::Stop);
+            zalo::release();
+            self.st.letters = None;
+            self.dirty |= topic::NOTES;
+        }
+    }
+    /// Somebody has written in Zalo.
+    fn zalo(&mut self, e: zalo::Event) {
+        if self.to.zalo.is_none() {
+            return;
+        }
+        self.dirty |= topic::NOTES;
+        match e {
+            zalo::Event::Gone => {
+                if let Some((id, _)) = self.unanswered.take() {
+                    self.show(&id);
+                }
+            }
+            zalo::Event::Face(who, face) => {
+                if self.st.toast.as_ref().is_some_and(|t| t.note.click == Some(Click::Popup) && t.note.title == who) {
+                    let face = self.letter_face(face);
+                    self.st.toast.as_mut().unwrap().note.face = Some(face);
+                }
+            }
+            zalo::Event::Said(m) => {
+                let st = &self.st;
+                let window = st.wins.iter().find(|w| w.pid == m.pid).and_then(|w| st.owner.get(&w.hwnd)).cloned();
+                let id = window.unwrap_or_else(|| st.sender_of(&st.app_of(m.exe), "Zalo"));
+                // Who is in Zalo already sees it there.
+                let n = if zalo::owns(st.active) { 1 } else { self.st.letters.get_or_insert_default().add(&id, &m.title) };
+                let body = if self.st.cfg.alerts.zalo == Zalo::Names { tr("New message").into() } else { m.body };
+                let source = (n > 1).then(|| plural(n as u64, "message", "messages"));
+                let mut note =
+                    notify::Note { id: 0, app: self.st.app_name(&id), aumid: id, title: m.title, body, at: util::now(), face: None, click: Some(Click::Popup), source, tray: None, asks: false };
+                // A time to focus does not keep it quiet, as somebody may wait for an answer.
+                if self.st.cfg.alerts.do_not_disturb || self.st.mutes(&note) || self.shared() {
+                    return;
+                }
+                note.face = m.face.map(|p| self.letter_face(p));
+                self.st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
+                self.st.told_on = self.teller();
+            }
+        }
+    }
+    /// The picture of whoever wrote is only here, and no file. One of them is enough.
+    fn letter_face(&self, p: os::image::Pixels) -> Face {
+        let mut h = std::hash::DefaultHasher::new();
+        p.bgra.hash(&mut h);
+        let path = format!("{LETTER}{:x}", h.finish());
+        let key = format!("{FACE}{path}");
+        let mut icons = self.st.icons.borrow_mut();
+        icons.retain(|k, _| *k == key || k.strip_prefix(FACE).is_none_or(|p| !p.starts_with(LETTER)));
+        icons.entry(key).or_insert_with(|| Some(Bitmap::new(p.w, p.h, p.bgra)));
+        Face { path, round: true }
     }
     /// Do others see the screen? Asked when there is something to tell, so nobody has to watch for it.
     fn shared(&self) -> bool {
@@ -3718,6 +3805,7 @@ impl App {
             self.st.notes_denied = false;
         }
         self.banners();
+        self.watch_zalo();
         if was.bar.badges != now.bar.badges {
             if let Some(old) = self.to.badges.take() {
                 let _ = old.send(notify::Cmd::Stop);
@@ -3855,6 +3943,7 @@ impl App {
     fn leave(&mut self) {
         self.end_peek();
         wins::let_banner();
+        self.leave_zalo();
         // From now on nobody is told that this copy is running, so another one can take its place.
         win::destroy(self.host);
         self.screen_time();

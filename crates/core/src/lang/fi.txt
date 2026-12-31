@@ -27,6 +27,7 @@
 @add_midday = keskipäivällä
 @add_tonight = tänä iltana
 window|windows = ikkuna|ikkunaa
+message|messages = viesti|viestiä
 agent waits for you|agents wait for you = agentti odottaa sinua|agenttia odottaa sinua
 agent at work|agents at work = agentti työssä|agenttia työssä
 item|items = kohde|kohdetta
@@ -962,3 +963,7 @@ Repeat is off = Toisto on pois päältä
 Everything repeats = Kaikki toistetaan uudelleen
 This song repeats = Tämä kappale toistetaan uudelleen
 Clock in the corner while the bar is hidden = Kello kulmassa, kun palkki on piilossa
+Instead of in its own pop-up = Sen oman ponnahdusikkunan sijaan
+Only the name = Vain nimi
+Whole message = Koko viesti
+New message = Uusi viesti

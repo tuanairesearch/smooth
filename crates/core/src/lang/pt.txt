@@ -26,6 +26,7 @@
 @add_seconds = s, seg, segundo, segundos
 @add_timer = timer, temporizador, cronômetro
 window|windows = janela|janelas
+message|messages = mensagem|mensagens
 agent waits for you|agents wait for you = agente espera por você|agentes esperam por você
 agent at work|agents at work = agente trabalhando|agentes trabalhando
 item|items = item|itens
@@ -961,3 +962,7 @@ Repeat is off = A repetição está desativada
 Everything repeats = Tudo se repete
 This song repeats = Esta música se repete
 Clock in the corner while the bar is hidden = Relógio no canto enquanto a barra está oculta
+Instead of in its own pop-up = Em vez do pop-up do aplicativo
+Only the name = Só o nome
+Whole message = Mensagem inteira
+New message = Nova mensagem

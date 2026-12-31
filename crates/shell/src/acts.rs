@@ -17,7 +17,7 @@ use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::toast::Click;
 use smooth_core::{feeds, quickadd, rect, Rect};
-use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, desks, media, net, notify, power, stats, taskbar, tray, util, vault, wallpaper, wins, zalo};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
@@ -444,6 +444,9 @@ impl App {
             }
             Act::NoteOpen(id) => {
                 let note = self.st.note(id).cloned();
+                if let Some(notify::Note { click: Some(Click::Popup), aumid, .. }) = note {
+                    return self.answer(aumid);
+                }
                 // After a while of focus: to the break that has begun, and to what came in the meantime.
                 let home = self.st.toast.as_ref().is_some_and(|t| t.note.id == id && t.to == To::Timer(true));
                 self.dismiss(id);
@@ -465,7 +468,23 @@ impl App {
                     _ => {}
                 }
             }
-            Act::NoteDismiss(id) => self.dismiss(id),
+            Act::NoteDismiss(id) => {
+                let letter = self.st.toast.as_ref().filter(|t| t.note.id == id && t.note.click == Some(Click::Popup)).map(|t| t.note.title.clone());
+                if let Some(who) = letter {
+                    self.st.letters = self.st.letters.take().map(|mut l| {
+                        l.seen(&who);
+                        l
+                    });
+                    self.st.letters.take_if(|l| l.count() == 0);
+                    self.tell_zalo(zalo::Cmd::Close);
+                }
+                self.dismiss(id)
+            }
+            Act::Letters => {
+                if let Some(l) = &self.st.letters {
+                    self.answer(l.app.clone());
+                }
+            }
             Act::NotesDismiss(ids) => ids.into_iter().for_each(|id| self.dismiss(id)),
             Act::Unfold(from) => {
                 self.st.unfolded = Some(from).filter(|f| self.st.unfolded.as_ref() != Some(f));
@@ -857,6 +876,23 @@ impl App {
                 link.send(crate::jobs::Msg::Unheard(id));
             }
         });
+    }
+    /// Go to the chat that the pop-up is about, as that would do, or else to the window of the app.
+    fn answer(&mut self, id: String) {
+        let front = wins::foreground();
+        self.expect();
+        self.close(false);
+        self.st.letters = None;
+        self.st.toast.take_if(|t| t.note.click == Some(Click::Popup));
+        self.dirty |= topic::NOTES;
+        self.unanswered = Some((id, front));
+        self.later(Tick::Answer, 1000);
+        self.tell_zalo(zalo::Cmd::Open);
+    }
+    fn tell_zalo(&self, c: zalo::Cmd) {
+        if let Some(to) = &self.to.zalo {
+            let _ = to.send(c);
+        }
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
     pub fn show(&mut self, id: &str) {

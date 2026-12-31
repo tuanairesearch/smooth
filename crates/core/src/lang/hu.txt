@@ -23,6 +23,7 @@
 @add_seconds = mp, másodperc
 @add_timer = időzítő
 window|windows = ablak
+message|messages = üzenet
 agent waits for you|agents wait for you = ügynök vár rád
 agent at work|agents at work = ügynök dolgozik
 item|items = elem
@@ -958,3 +959,7 @@ Repeat is off = Az ismétlés ki van kapcsolva
 Everything repeats = Minden ismétlődik
 This song repeats = Ez a dal ismétlődik
 Clock in the corner while the bar is hidden = Óra a sarokban, amíg a sáv rejtve van
+Instead of in its own pop-up = A saját felugró ablaka helyett
+Only the name = Csak a név
+Whole message = Teljes üzenet
+New message = Új üzenet

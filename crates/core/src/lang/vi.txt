@@ -27,6 +27,7 @@
 @add_seconds = s, giây
 @add_timer = hẹn giờ, đếm ngược
 window|windows = cửa sổ
+message|messages = tin nhắn
 agent waits for you|agents wait for you = tác nhân đang chờ bạn
 agent at work|agents at work = tác nhân đang làm việc
 item|items = mục
@@ -962,3 +963,7 @@ Repeat is off = Đang tắt lặp lại
 Everything repeats = Lặp lại tất cả
 This song repeats = Lặp lại bài này
 Clock in the corner while the bar is hidden = Đồng hồ ở góc khi thanh đang ẩn
+Instead of in its own pop-up = Thay cho cửa sổ bật lên của Zalo
+Only the name = Chỉ tên người gửi
+Whole message = Cả nội dung
+New message = Tin nhắn mới

@@ -22,6 +22,7 @@
 @add_seconds = से, सेकंड, सेकेंड
 @add_timer = टाइमर
 window|windows = विंडो|विंडो
+message|messages = संदेश|संदेश
 agent waits for you|agents wait for you = एजेंट आपका इंतज़ार कर रहा है|एजेंट आपका इंतज़ार कर रहे हैं
 agent at work|agents at work = एजेंट काम कर रहा है|एजेंट काम कर रहे हैं
 item|items = आइटम|आइटम
@@ -957,3 +958,7 @@ Repeat is off = दोहराना बंद है
 Everything repeats = सब दोहराया जा रहा है
 This song repeats = यह गाना दोहराया जा रहा है
 Clock in the corner while the bar is hidden = बार छिपा होने पर कोने में घड़ी
+Instead of in its own pop-up = इसके अपने पॉप-अप के बजाय
+Only the name = केवल नाम
+Whole message = पूरा संदेश
+New message = नया संदेश

@@ -25,6 +25,7 @@
 @add_plain = pukul, jam
 @add_tonight = malam ini, nanti malam, sore ini, nanti sore
 window|windows = jendela
+message|messages = pesan
 agent waits for you|agents wait for you = agen menunggu Anda
 agent at work|agents at work = agen bekerja
 item|items = item
@@ -960,3 +961,7 @@ Repeat is off = Pengulangan mati
 Everything repeats = Semua diulang
 This song repeats = Lagu ini diulang
 Clock in the corner while the bar is hidden = Jam di sudut saat bilah tersembunyi
+Instead of in its own pop-up = Sebagai ganti pop-up miliknya
+Only the name = Hanya nama
+Whole message = Seluruh pesan
+New message = Pesan baru

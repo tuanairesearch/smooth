@@ -125,6 +125,8 @@ pub enum Click {
     Tell(String),
     /// It says nothing about clicks, but has this name, by which its program may know it.
     Named(String),
+    /// Its program has a pop-up of its own that takes the click.
+    Popup,
 }
 /// What a click on it does, if it says so.
 pub fn click(xml: &str) -> Option<Click> {

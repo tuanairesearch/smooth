@@ -27,6 +27,7 @@
 @add_plain = о, об
 @add_midday = опівдні
 window|windows = вікно|вікна|вікон
+message|messages = повідомлення|повідомлення|повідомлень
 agent waits for you|agents wait for you = агент чекає на вас|агенти чекають на вас|агентів чекають на вас
 agent at work|agents at work = агент працює|агенти працюють|агентів працюють
 item|items = елемент|елементи|елементів
@@ -962,3 +963,7 @@ Repeat is off = Повтор вимкнено
 Everything repeats = Повторюється все
 This song repeats = Повторюється ця пісня
 Clock in the corner while the bar is hidden = Годинник у кутку, поки панель прихована
+Instead of in its own pop-up = Замість його власного вікна
+Only the name = Лише ім’я
+Whole message = Усе повідомлення
+New message = Нове повідомлення

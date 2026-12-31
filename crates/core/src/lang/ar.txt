@@ -31,6 +31,7 @@
 @add_half = ونصف, والنصف, و نصف
 @add_more = إلا, الا, وربع, والربع, وثلث, والثلث, و
 window|windows = لا نوافذ|نافذة واحدة|نافذتان|{} نوافذ|{} نافذة|{} نافذة
+message|messages = لا رسائل|رسالة واحدة|رسالتان|{} رسائل|{} رسالة|{} رسالة
 agent waits for you|agents wait for you = لا وكلاء ينتظرونك|وكيل ينتظرك|وكيلان ينتظرانك|{} وكلاء ينتظرونك|{} وكيلًا ينتظرونك|{} وكيل ينتظرونك
 agent at work|agents at work = لا وكلاء يعملون|وكيل يعمل|وكيلان يعملان|{} وكلاء يعملون|{} وكيلًا يعملون|{} وكيل يعملون
 item|items = لا عناصر|عنصر واحد|عنصران|{} عناصر|{} عنصرًا|{} عنصر
@@ -966,3 +967,7 @@ Repeat is off = التكرار متوقف
 Everything repeats = تكرار الكل
 This song repeats = تكرار هذه الأغنية
 Clock in the corner while the bar is hidden = الساعة في الزاوية عندما يكون الشريط مخفيًا
+Instead of in its own pop-up = بدلًا من نافذته المنبثقة
+Only the name = الاسم فقط
+Whole message = الرسالة كاملة
+New message = رسالة جديدة

@@ -27,6 +27,7 @@
 @add_seconds = วินาที, วิ
 @add_timer = จับเวลา, ตั้งเวลา, ตัวจับเวลา
 window|windows = หน้าต่าง
+message|messages = ข้อความ
 agent waits for you|agents wait for you = มีเอเจนต์รอคุณอยู่
 agent at work|agents at work = เอเจนต์กำลังทำงาน
 item|items = รายการ
@@ -962,3 +963,7 @@ Repeat is off = ปิดการเล่นซ้ำ
 Everything repeats = เล่นซ้ำทั้งหมด
 This song repeats = เล่นซ้ำเพลงนี้
 Clock in the corner while the bar is hidden = นาฬิกาที่มุมจอขณะที่แถบถูกซ่อน
+Instead of in its own pop-up = แทนป๊อปอัปของแอปเอง
+Only the name = เฉพาะชื่อ
+Whole message = ข้อความทั้งหมด
+New message = ข้อความใหม่

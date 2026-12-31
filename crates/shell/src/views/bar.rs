@@ -12,6 +12,7 @@ use smooth_core::feeds::Sky;
 use smooth_core::i18n::{comma, pair, plural, span, tr};
 use smooth_core::lyrics;
 use smooth_core::stash::{StashItem, StashKind};
+use smooth_core::toast::Click;
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::Cmd;
@@ -1281,8 +1282,24 @@ fn fit(st: &State, sh: &Shared, ctx: Ctx, line: &str, sung: bool) -> Fit {
     let all = high(line, 13.5, most);
     Fit { text: line.into(), size: 13.5, w: most, rows: Some(all.min(high("A\nA\nA", 13.5, most) + 6.0)) }
 }
+/// How wide the words of a notification get in the pill.
+const TOLD: f32 = 330.0;
+fn in_a_row(body: &str) -> String {
+    body.replace('\n', " · ")
+}
+/// How high the words of a person are there, if they do not fit into one row: like a song it may have a second one at the top of
+/// the screen.
+fn rows(st: &State, sh: &Shared, n: &smooth_platform::notify::Note) -> Option<f32> {
+    let body = in_a_row(&n.body);
+    let high = |s: &str, w| sh.measure(s, 12.5, 400, Some(w)).1.ceil();
+    let long = n.click == Some(Click::Popup) && st.cfg.pill_up() && sh.measure(&body, 12.5, 400, None).0 > TOLD;
+    long.then(|| high(&body, TOLD + 2.0).min(high("A\nA", TOLD)))
+}
 /// How much higher the pill is than usual, for a line with several rows.
 fn swell(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
+    if st.pill(ctx.monitor) == Pill::Toast {
+        return st.toast.as_ref().and_then(|t| rows(st, sh, &t.note)).map_or(0.0, |h| (h - ROW).max(0.0));
+    }
     let shown = st.pill(ctx.monitor) == Pill::Media && singing(st) && keys(st, ctx).is_none();
     let line = sung_now(st).filter(|_| shown && st.cfg.pill_up());
     line.and_then(|l| fit(st, sh, ctx, l, true).rows).map_or(0.0, |h| (h - ROW).max(0.0))
@@ -1319,6 +1336,7 @@ pub fn piece_look(st: &State, shows: &Bit) -> String {
         Bit::Next(start) => until(st, *start),
         Bit::Time { small } => small.to_string(),
         Bit::Agents => format!("{:?}", st.busy_agents().first().map(|a| (a.id.as_str(), a.phase.waits()))),
+        Bit::Letters => st.letters.as_ref().map_or(String::new(), |l| l.count().to_string()),
     }
 }
 /// Paint a part of the pill that has a place of its own.
@@ -1369,6 +1387,12 @@ pub fn piece(ui: &mut Ui, shows: &Bit) {
             ui.plate(r, CHIP_H / 2.0, c.card);
             face_of(ui, st, a, rect(5.0, 5.0, 20.0, 20.0));
             ui.text(&list.len().to_string(), rect(32.0, 0.0, r.w - 32.0, r.h), 13.0, 600, if waits { c.warn } else { c.text });
+        }
+        Bit::Letters => {
+            let Some(l) = &st.letters else { return };
+            ui.plate(r, CHIP_H / 2.0, ui.c.card);
+            ui.picture(&IconRef::App(l.app.clone()), rect(5.0, 5.0, 20.0, 20.0));
+            ui.text(&l.count().min(99).to_string(), rect(32.0, 0.0, r.w - 32.0, r.h), 13.0, 600, ui.c.text);
         }
     }
 }
@@ -1432,6 +1456,23 @@ fn chip(f: &mut Flow, st: &State, what: &Pill) {
 /// How much what goes on besides takes at the end of the pill.
 fn side_width(sh: &Shared, st: &State, what: &Pill) -> f32 {
     st.beside(what).map_or(0.0, |p| chip_width(sh, st, &p) + CHIP_GAP)
+}
+/// Messages that nobody has looked at yet stay in sight while the pill has nothing to say that is over in a moment.
+fn letters_width(sh: &Shared, st: &State, what: &Pill) -> f32 {
+    let rests = matches!(what, Pill::Idle | Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents);
+    st.waiting().filter(|_| rests).map_or(0.0, |l| 32.0 + sh.measure(&l.count().min(99).to_string(), 13.0, 600, None).0.ceil() + 13.0 + CHIP_GAP)
+}
+fn letters(f: &mut Flow, st: &State, what: &Pill) {
+    let w = letters_width(f.sh, st, what) - CHIP_GAP;
+    let Some(l) = st.waiting().filter(|_| w > 0.0) else { return };
+    f.add(w, |ui, r| {
+        let r = r.center(w, CHIP_H);
+        ui.out.pieces.push(Piece { r, shows: Bit::Letters });
+        let s = ui.spot(r, &pair(st.app_name(&l.app), plural(l.count() as u64, "message", "messages")), CHIP_H / 2.0, Act::Letters);
+        s.alt = Act::Open(What::Menu(Menu::Sender(l.app.clone(), false)));
+        s.tip = Some(l.names());
+    });
+    f.gap(CHIP_GAP);
 }
 fn timer_name(t: &Timer) -> &'static str {
     if t.paused.is_some() {
@@ -1517,6 +1558,7 @@ fn stays(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, signs: &[Pill]) {
         chip(f, st, &other);
         f.gap(CHIP_GAP);
     }
+    letters(f, st, &what);
     shelf(f, st, &what);
 }
 /// What comes up only for a moment stays as `wide` as what was there, as far as it can, so that the neighbours keep their places.
@@ -1537,8 +1579,8 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 f.text(super::widgets::sky_name(w.sky), 12.5, 400, c.dim);
                 f.gap(18.0);
             }
-            // Only for the sake of what was dropped there.
-            (AtRest::Nothing, _) if !st.shelved().is_empty() => f.gap(8.0),
+            // Only for the sake of what was dropped there, or came in.
+            (AtRest::Nothing, _) if !st.shelved().is_empty() || st.waiting().is_some() => f.gap(8.0),
             _ => {
                 let words = resting(st);
                 let w = f.sh.measure(&words, 13.5, 600, None).0.ceil() + 1.0;
@@ -1601,7 +1643,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 return;
             };
             // The keys take the place of the wave, and what else they need from the title. If too little is left of that, all of it.
-            let width = keys.width - shelf_width(st, &Pill::Media) - side_width(f.sh, st, &Pill::Media);
+            let width = keys.width - shelf_width(st, &Pill::Media) - side_width(f.sh, st, &Pill::Media) - letters_width(f.sh, st, &Pill::Media);
             let room = width - COVER;
             let left = room - 3.0 * KEY - 14.0;
             let step = if left >= 84.0 {
@@ -1654,12 +1696,16 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.gap(16.0);
             f.add(32.0, |ui, r| super::note::face(ui, t, r));
             f.gap(13.0);
-            let body = n.body.replace('\n', " · ");
+            let body = in_a_row(&n.body);
             let site = n.source.as_ref().map_or(0.0, |s| (f.sh.measure(s, 11.5, 400, None).0 + 10.0).min(165.0));
-            let w = (f.sh.measure(&n.title, 13.5, 600, None).0 + site).max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+            let w = (f.sh.measure(&n.title, 13.5, 600, None).0 + site).max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, TOLD).ceil() + 2.0;
+            let rows = rows(st, f.sh, n);
             f.add(w, |ui, r| {
                 ui.headline(if n.title.is_empty() { &n.app } else { &n.title }, n.source.as_deref(), rect(r.x, 11.0, r.w, 20.0), 13.5);
-                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+                match rows {
+                    Some(h) => ui.p.text(&body, rect(r.x, 31.0, r.w, h), TextStyle { wrap: true, ..Ui::style(12.5, 400, c.dim, Align::Left) }),
+                    None => ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim),
+                }
             });
             f.gap(8.0);
             if let Some(p) = file {
@@ -2078,6 +2124,62 @@ mod tests {
         st.cfg.pill.on_top = true;
         sing(&mut st, &"\u{6e2f}".repeat(200));
         assert!((PILL_H + 6.0..130.0).contains(&pill(&st).0 .1));
+    }
+    #[test]
+    fn what_a_person_writes_gets_a_second_row_at_the_top_of_the_screen() {
+        use super::*;
+        let easel = crate::ui::tests::Easel::new();
+        let mut st = crate::ui::tests::state();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 2560.0, h: 1440.0 };
+        let long = "The photos of the lighthouse are in the shared folder now, have a look at them before we meet on Saturday";
+        let note = |click, body: &str| smooth_platform::notify::Note {
+            id: 0,
+            app: "Zalo".into(),
+            aumid: "Z".into(),
+            title: "Mai Anh".into(),
+            body: body.into(),
+            at: 0,
+            face: None,
+            click,
+            source: None,
+            tray: None,
+            asks: false,
+        };
+        for (up, click, body, more) in [(true, Some(Click::Popup), long, true), (true, Some(Click::Popup), "See you", false), (true, None, long, false), (false, Some(Click::Popup), long, false)] {
+            st.cfg.pill.on_top = up;
+            st.toast = Some(Toast { note: note(click, body), until: std::time::Instant::now() + std::time::Duration::from_secs(60), to: To::Sender });
+            let mut size = (0.0, 0.0);
+            easel.draw(&st, ctx, (10.0, 10.0), |ui| size = super::size(&st, ui.p.shared(), ctx, Island::Pill));
+            assert!(if more { size.1 > 64.0 && size.1 < 90.0 } else { size.1 == 62.0 }, "{up} {body}: {size:?}");
+            assert!(size.0 < 460.0, "{size:?}");
+        }
+    }
+    #[test]
+    fn messages_wait_beside_what_goes_on() {
+        use super::*;
+        let easel = crate::ui::tests::Easel::new();
+        let mut st = crate::ui::tests::state();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 2560.0, h: 1440.0 };
+        for music in [false, true] {
+            st.track = music.then(|| crate::state::tests::track("player", true));
+            let look = |st: &State| {
+                let mut size = (0.0, 0.0);
+                easel.draw(st, ctx, (10.0, 10.0), |ui| size = super::size(st, ui.p.shared(), ctx, Island::Pill));
+                let out = easel.draw(st, ctx, size, |ui| draw(ui, Island::Pill));
+                let at = out.pieces.iter().find(|p| matches!(p.shows, Bit::Letters)).map(|p| p.r);
+                (size.0, at, out.spots.iter().any(|s| matches!(s.act, Act::Letters)))
+            };
+            st.letters = None;
+            let (before, none, _) = look(&st);
+            st.letters.get_or_insert_default().add("Z", "Mai");
+            let (after, at, button) = look(&st);
+            let r = at.unwrap();
+            assert!(none.is_none() && button && r.right() <= after && (after - before - r.w - CHIP_GAP).abs() <= 1.0, "{before} {after} {r:?}");
+            // Somebody writes again: the message comes first, and then there are two.
+            st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+            assert!(look(&st).1.is_none());
+            st.volume_until = None;
+        }
     }
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {

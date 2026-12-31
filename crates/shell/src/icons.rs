@@ -15,6 +15,9 @@ pub static ROUND: AtomicBool = AtomicBool::new(false);
 /// Pictures that came with notifications.
 pub const FACE: &str = "face:";
 
+/// Those of people who wrote in Zalo: with `FACE` before it. They are in no file.
+pub const LETTER: &str = "zalo:";
+
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 

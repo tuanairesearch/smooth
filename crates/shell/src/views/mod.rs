@@ -180,7 +180,8 @@ fn pill_key(st: &State, monitor: isize) -> (String, String) {
                     String::new()
                 }
             }
-        } + if st.pill_lies(monitor) { " lies" } else { "" },
+        } + if st.pill_lies(monitor) { " lies" } else { "" }
+            + if st.waiting().is_some() { " letters" } else { "" },
     )
 }
 

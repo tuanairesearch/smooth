@@ -26,6 +26,7 @@
 @add_midday = keskpäeval, keskpaeval
 @add_tonight = täna õhtul
 window|windows = aken|akent
+message|messages = sõnum|sõnumit
 agent waits for you|agents wait for you = agent ootab sind|agenti ootab sind
 agent at work|agents at work = agent töötab|agenti töötab
 item|items = üksus|üksust
@@ -961,3 +962,7 @@ Repeat is off = Kordamine on väljas
 Everything repeats = Kõike korratakse
 This song repeats = Seda lugu korratakse
 Clock in the corner while the bar is hidden = Kell nurgas, kui riba on peidus
+Instead of in its own pop-up = Rakenduse enda hüpikakna asemel
+Only the name = Ainult nimi
+Whole message = Kogu sõnum
+New message = Uus sõnum

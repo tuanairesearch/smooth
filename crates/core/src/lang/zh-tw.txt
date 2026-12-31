@@ -25,6 +25,7 @@
 @add_seconds = 秒, 秒鐘
 @add_timer = 計時, 倒數, 計時器, 定時
 window|windows = {} 個視窗
+message|messages = {} 則訊息
 agent waits for you|agents wait for you = {} 個代理在等你
 agent at work|agents at work = {} 個代理工作中
 item|items = {} 個項目
@@ -960,3 +961,7 @@ Repeat is off = 重複播放已關閉
 Everything repeats = 重複播放全部
 This song repeats = 重複播放此歌曲
 Clock in the corner while the bar is hidden = 工作列隱藏時在角落顯示時鐘
+Instead of in its own pop-up = 取代它自己的彈出視窗
+Only the name = 僅名稱
+Whole message = 完整訊息
+New message = 新訊息

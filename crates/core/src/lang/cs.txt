@@ -22,6 +22,7 @@
 @add_seconds = s, sek, sekunda, sekundy, sekund
 @add_timer = časovač, casovac, minutka
 window|windows = okno|okna|oken
+message|messages = zpráva|zprávy|zpráv
 agent waits for you|agents wait for you = agent na tebe čeká|agenti na tebe čekají|agentů na tebe čeká
 agent at work|agents at work = agent pracuje|agenti pracují|agentů pracuje
 item|items = položka|položky|položek
@@ -957,3 +958,7 @@ Repeat is off = Opakování je vypnuté
 Everything repeats = Opakuje se vše
 This song repeats = Opakuje se tato skladba
 Clock in the corner while the bar is hidden = Hodiny v rohu, když je lišta skrytá
+Instead of in its own pop-up = Místo jeho vlastního okénka
+Only the name = Jen jméno
+Whole message = Celá zpráva
+New message = Nová zpráva

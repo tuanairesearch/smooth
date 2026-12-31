@@ -28,6 +28,7 @@
 @add_midday = na obed, na poludnie
 @add_tonight = dnes večer
 window|windows = okno|okná|okien
+message|messages = správa|správy|správ
 agent waits for you|agents wait for you = agent na vás čaká|agenti na vás čakajú|agentov na vás čaká
 agent at work|agents at work = agent pracuje|agenti pracujú|agentov pracuje
 item|items = položka|položky|položiek
@@ -963,3 +964,7 @@ Repeat is off = Opakovanie je vypnuté
 Everything repeats = Opakuje sa všetko
 This song repeats = Opakuje sa táto skladba
 Clock in the corner while the bar is hidden = Hodiny v rohu, keď je lišta skrytá
+Instead of in its own pop-up = Namiesto jeho vlastného okienka
+Only the name = Len meno
+Whole message = Celá správa
+New message = Nová správa

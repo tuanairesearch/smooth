@@ -474,6 +474,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.card",
             "alerts.only_ours",
             "alerts.flashing",
+            "alerts.zalo",
             "alerts.screen",
             "alerts.codes",
             "alerts.over_full",
@@ -1166,6 +1167,10 @@ fn alerts(l: &mut List) {
     }
     if cfg.alerts.in_pill {
         l.toggle(tr("Hide the banners of Windows"), tr("Except for calls, alarms and reminders, which have buttons"), cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
+        if st.apps.iter().any(|a| a.name.starts_with("Zalo")) || cfg.alerts.zalo != Zalo::All {
+            let how = picks!(cfg.alerts.zalo, alerts.zalo; tr("Off") => Zalo::Off, tr("Only the name") => Zalo::Names, tr("Whole message") => Zalo::All);
+            l.pick("Zalo", tr("Instead of in its own pop-up"), how);
+        }
         l.toggle(tr("When a window or a tray icon flashes"), tr("Some messengers do nothing else when somebody writes"), cfg.alerts.flashing, |c| c.alerts.flashing ^= true);
     }
 }

@@ -31,6 +31,7 @@
 @add_half = و نیم, ونیم
 @add_more = و, و ربع, وربع
 window|windows = پنجره
+message|messages = پیام
 agent waits for you|agents wait for you = دستیار منتظر شماست
 agent at work|agents at work = دستیار در حال کار
 item|items = مورد
@@ -966,3 +967,7 @@ Repeat is off = تکرار خاموش است
 Everything repeats = همه تکرار می‌شوند
 This song repeats = این آهنگ تکرار می‌شود
 Clock in the corner while the bar is hidden = ساعت در گوشه وقتی نوار پنهان است
+Instead of in its own pop-up = به‌جای پنجرهٔ بازشوی خودش
+Only the name = فقط نام
+Whole message = کل پیام
+New message = پیام جدید

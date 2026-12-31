@@ -88,6 +88,10 @@ choice!(
     Agents { Off, Needed, All }
 );
 choice!(
+    /// What the pill tells of a message in Zalo, instead of the pop-up of that: nothing, who has written, or also what.
+    Zalo { Off, Names, All }
+);
+choice!(
     /// Where an AI account is shown.
     Showing { Bar, Panel, Hidden }
 );
@@ -1023,6 +1027,8 @@ pub struct Alerts {
     pub only_ours: bool,
     /// Tell about a window that flashes, too.
     pub flashing: bool,
+    /// Take the place of the pop-ups of Zalo, which Windows knows nothing about.
+    pub zalo: Zalo,
     /// Where, while the bar is on every screen.
     pub screen: TellOn,
     pub codes: bool,
@@ -1315,6 +1321,7 @@ impl Default for Alerts {
             card: Corner::Off,
             only_ours: false,
             flashing: false,
+            zalo: Zalo::All,
             screen: TellOn::All,
             codes: true,
             over_full: false,
@@ -1430,6 +1437,10 @@ impl Config {
     /// Without ours, those of Windows are all there is.
     pub fn hides_banners(&self) -> bool {
         self.alerts.in_pill && self.alerts.only_ours
+    }
+    /// Are the pop-ups of Zalo read?
+    pub fn reads_zalo(&self) -> bool {
+        self.alerts.in_pill && self.alerts.zalo != Zalo::Off
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {

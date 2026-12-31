@@ -30,6 +30,7 @@
 @add_half = i mitja
 @add_tonight = aquest vespre, aquesta nit, avui al vespre, avui a la nit
 window|windows = finestra|finestres
+message|messages = missatge|missatges
 agent waits for you|agents wait for you = agent t'espera|agents t'esperen
 agent at work|agents at work = agent en marxa|agents en marxa
 item|items = element|elements
@@ -965,3 +966,7 @@ Repeat is off = La repetició està desactivada
 Everything repeats = Es repeteix tot
 This song repeats = Es repeteix aquesta cançó
 Clock in the corner while the bar is hidden = Rellotge a la cantonada mentre la barra està amagada
+Instead of in its own pop-up = En lloc de la seva finestra emergent
+Only the name = Només el nom
+Whole message = Missatge sencer
+New message = Missatge nou

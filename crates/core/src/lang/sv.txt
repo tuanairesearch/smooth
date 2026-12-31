@@ -26,6 +26,7 @@
 @add_plain = kl, kl., klockan
 @add_tonight = ikväll, i kväll
 window|windows = fönster|fönster
+message|messages = meddelande|meddelanden
 agent waits for you|agents wait for you = agent väntar på dig|agenter väntar på dig
 agent at work|agents at work = agent arbetar|agenter arbetar
 item|items = objekt|objekt
@@ -961,3 +962,7 @@ Repeat is off = Upprepning är av
 Everything repeats = Allt upprepas
 This song repeats = Den här låten upprepas
 Clock in the corner while the bar is hidden = Klocka i hörnet medan fältet är dolt
+Instead of in its own pop-up = I stället för i dess eget fönster
+Only the name = Bara namnet
+Whole message = Hela meddelandet
+New message = Nytt meddelande

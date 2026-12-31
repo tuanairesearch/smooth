@@ -25,6 +25,7 @@
 @add_seconds = 秒, 秒钟
 @add_timer = 计时, 倒计时, 计时器, 定时
 window|windows = {} 个窗口
+message|messages = {} 条消息
 agent waits for you|agents wait for you = {} 个智能体等待你处理
 agent at work|agents at work = {} 个智能体工作中
 item|items = {} 项
@@ -960,3 +961,7 @@ Repeat is off = 循环已关闭
 Everything repeats = 循环播放全部
 This song repeats = 单曲循环
 Clock in the corner while the bar is hidden = 任务栏隐藏时在角落显示时钟
+Instead of in its own pop-up = 代替它自己的弹窗
+Only the name = 仅名称
+Whole message = 完整消息
+New message = 新消息

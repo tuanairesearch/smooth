@@ -29,6 +29,7 @@
 @add_seconds = s, seg, segundo, segundos
 @add_timer = temporizador, timer
 window|windows = ventana|ventanas
+message|messages = mensaje|mensajes
 agent waits for you|agents wait for you = agente te espera|agentes te esperan
 agent at work|agents at work = agente trabajando|agentes trabajando
 item|items = elemento|elementos
@@ -964,3 +965,7 @@ Repeat is off = La repetición está desactivada
 Everything repeats = Se repite todo
 This song repeats = Se repite esta canción
 Clock in the corner while the bar is hidden = Reloj en la esquina mientras la barra está oculta
+Instead of in its own pop-up = En lugar de su propia ventana emergente
+Only the name = Solo el nombre
+Whole message = Mensaje completo
+New message = Mensaje nuevo

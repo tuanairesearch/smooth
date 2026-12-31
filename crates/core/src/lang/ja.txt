@@ -25,6 +25,7 @@
 @add_seconds = 秒, 秒間
 @add_timer = タイマー
 window|windows = {} 個のウィンドウ
+message|messages = {} 件のメッセージ
 agent waits for you|agents wait for you = {} 件のエージェントが待っています
 agent at work|agents at work = {} 件のエージェントが作業中
 item|items = {} 件
@@ -960,3 +961,7 @@ Repeat is off = リピートはオフ
 Everything repeats = すべてリピート
 This song repeats = この曲をリピート
 Clock in the corner while the bar is hidden = バーが隠れている間は隅に時計を表示
+Instead of in its own pop-up = 独自のポップアップの代わりに表示
+Only the name = 名前のみ
+Whole message = メッセージ全体
+New message = 新しいメッセージ

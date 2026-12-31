@@ -24,6 +24,7 @@
 @add_plain = la, la ora, ora
 @add_tonight = diseară, deseară, diseara, astă-seară
 window|windows = fereastră|ferestre|de ferestre
+message|messages = mesaj|mesaje|de mesaje
 agent waits for you|agents wait for you = agent te așteaptă|agenți te așteaptă|de agenți te așteaptă
 agent at work|agents at work = agent lucrează|agenți lucrează|de agenți lucrează
 item|items = element|elemente|de elemente
@@ -959,3 +960,7 @@ Repeat is off = Repetarea este oprită
 Everything repeats = Se repetă totul
 This song repeats = Se repetă această melodie
 Clock in the corner while the bar is hidden = Ceas în colț cât timp bara este ascunsă
+Instead of in its own pop-up = În loc de propria fereastră pop-up
+Only the name = Doar numele
+Whole message = Mesajul întreg
+New message = Mesaj nou

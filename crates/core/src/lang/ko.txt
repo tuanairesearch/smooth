@@ -24,6 +24,7 @@
 @add_seconds = 초
 @add_timer = 타이머
 window|windows = 창 {}개
+message|messages = 메시지 {}개
 agent waits for you|agents wait for you = 에이전트 {}개가 기다리는 중
 agent at work|agents at work = 에이전트 {}개 작업 중
 item|items = 항목 {}개
@@ -959,3 +960,7 @@ Repeat is off = 반복 꺼짐
 Everything repeats = 전체 반복
 This song repeats = 이 곡 반복
 Clock in the corner while the bar is hidden = 막대가 숨겨진 동안 구석에 시계 표시
+Instead of in its own pop-up = 자체 팝업 대신 표시
+Only the name = 이름만
+Whole message = 메시지 전체
+New message = 새 메시지

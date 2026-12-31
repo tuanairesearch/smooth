@@ -28,6 +28,7 @@
 @add_midday = opoldne
 @add_tonight = nocoj, drevi
 window|windows = okno|okni|okna|oken
+message|messages = sporočilo|sporočili|sporočila|sporočil
 agent waits for you|agents wait for you = agent te čaka|agenta te čakata|agenti te čakajo|agentov te čaka
 agent at work|agents at work = agent dela|agenta delata|agenti delajo|agentov dela
 item|items = element|elementa|elementi|elementov
@@ -963,3 +964,7 @@ Repeat is off = Ponavljanje je izklopljeno
 Everything repeats = Ponavlja se vse
 This song repeats = Ponavlja se ta skladba
 Clock in the corner while the bar is hidden = Ura v kotu, ko je vrstica skrita
+Instead of in its own pop-up = Namesto v njegovem pojavnem oknu
+Only the name = Samo ime
+Whole message = Celotno sporočilo
+New message = Novo sporočilo

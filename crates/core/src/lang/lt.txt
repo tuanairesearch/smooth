@@ -28,6 +28,7 @@
 @add_midday = vidurdienį, vidurdieni
 @add_tonight = šįvakar, sivakar, šiandien vakare
 window|windows = langas|langai|langų
+message|messages = žinutė|žinutės|žinučių
 agent waits for you|agents wait for you = agentas laukia tavęs|agentai laukia tavęs|agentų laukia tavęs
 agent at work|agents at work = agentas dirba|agentai dirba|agentų dirba
 item|items = elementas|elementai|elementų
@@ -963,3 +964,7 @@ Repeat is off = Kartojimas išjungtas
 Everything repeats = Kartojama viskas
 This song repeats = Kartojama ši daina
 Clock in the corner while the bar is hidden = Laikrodis kampe, kol juosta paslėpta
+Instead of in its own pop-up = Vietoj jos pačios iššokančiojo lango
+Only the name = Tik vardas
+Whole message = Visa žinutė
+New message = Nauja žinutė

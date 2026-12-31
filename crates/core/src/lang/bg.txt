@@ -29,6 +29,7 @@
 @add_plain = в, от
 @add_tonight = довечера, тази вечер
 window|windows = прозорец|прозореца
+message|messages = съобщение|съобщения
 agent waits for you|agents wait for you = агент те чака|агента те чакат
 agent at work|agents at work = агент работи|агента работят
 item|items = елемент|елемента
@@ -964,3 +965,7 @@ Repeat is off = Повторението е изключено
 Everything repeats = Повтаря се всичко
 This song repeats = Повтаря се тази песен
 Clock in the corner while the bar is hidden = Часовник в ъгъла, докато лентата е скрита
+Instead of in its own pop-up = Вместо в неговия изскачащ прозорец
+Only the name = Само името
+Whole message = Цялото съобщение
+New message = Ново съобщение

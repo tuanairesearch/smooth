@@ -28,6 +28,7 @@
 @add_midday = pusdienlaikā, pusdienlaika
 @add_tonight = šovakar, sovakar
 window|windows = logs|logi
+message|messages = ziņa|ziņas
 agent waits for you|agents wait for you = aģents gaida tevi|aģenti gaida tevi
 agent at work|agents at work = aģents strādā|aģenti strādā
 item|items = vienums|vienumi
@@ -963,3 +964,7 @@ Repeat is off = Atkārtošana ir izslēgta
 Everything repeats = Atkārtojas viss
 This song repeats = Atkārtojas šī dziesma
 Clock in the corner while the bar is hidden = Pulkstenis stūrī, kamēr josla ir paslēpta
+Instead of in its own pop-up = Tās pašas uznirstošā loga vietā
+Only the name = Tikai vārds
+Whole message = Visa ziņa
+New message = Jauna ziņa

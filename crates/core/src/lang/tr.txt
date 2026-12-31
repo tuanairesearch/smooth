@@ -26,6 +26,7 @@
 @add_seconds = sn, saniye
 @add_timer = zamanlayıcı, zamanlayici, sayaç, sayac
 window|windows = pencere
+message|messages = mesaj
 agent waits for you|agents wait for you = ajan seni bekliyor
 agent at work|agents at work = ajan çalışıyor
 item|items = öğe
@@ -961,3 +962,7 @@ Repeat is off = Tekrar kapalı
 Everything repeats = Hepsi tekrarlanıyor
 This song repeats = Bu şarkı tekrarlanıyor
 Clock in the corner while the bar is hidden = Çubuk gizliyken köşede saat
+Instead of in its own pop-up = Kendi açılır penceresi yerine
+Only the name = Yalnızca ad
+Whole message = Mesajın tamamı
+New message = Yeni mesaj

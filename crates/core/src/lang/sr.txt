@@ -29,6 +29,7 @@
 @add_midday = u podne, podne, у подне, подне
 @add_tonight = večeras, veceras, вечерас
 window|windows = prozor|prozora|prozora
+message|messages = poruka|poruke|poruka
 agent waits for you|agents wait for you = agent te čeka|agenta te čekaju|agenata te čeka
 agent at work|agents at work = agent radi|agenta rade|agenata radi
 item|items = stavka|stavke|stavki
@@ -964,3 +965,7 @@ Repeat is off = Ponavljanje je isključeno
 Everything repeats = Ponavlja se sve
 This song repeats = Ponavlja se ova pesma
 Clock in the corner while the bar is hidden = Sat u uglu dok je traka sakrivena
+Instead of in its own pop-up = Umesto njegovog iskačućeg prozora
+Only the name = Samo ime
+Whole message = Cela poruka
+New message = Nova poruka
