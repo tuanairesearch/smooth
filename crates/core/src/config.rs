@@ -204,6 +204,8 @@ pub fn site(address: &str) -> Option<&str> {
 }
 
 impl SearchCfg {
+    /// More rows than that nobody can look through.
+    pub const ROWS_MAX: u8 = 9;
     /// What searches the web, and its address for `q`. Without a usable address of one's own it is the first of the known ones.
     pub fn web(&self, q: &str) -> (&str, String) {
         let known = Engine::KNOWN.iter().find(|k| k.0 == self.engine).map(|k| (k.1, k.2));
@@ -1000,6 +1002,8 @@ pub struct SearchCfg {
     pub windows_start: bool,
     pub start_at: StartAt,
     pub start_size: StartSize,
+    /// How many rows of pins can be seen; 0: as many as there are, within reason.
+    pub start_rows: u8,
     pub pinned: bool,
     pub recent: bool,
     /// Buttons for the user's own folders at the bottom of Start.
@@ -1290,6 +1294,7 @@ impl Default for SearchCfg {
             windows_start: false,
             start_at: StartAt::Pill,
             start_size: StartSize::Normal,
+            start_rows: 0,
             pinned: true,
             recent: true,
             places: false,
@@ -1471,6 +1476,7 @@ impl Config {
         }
         self.bar.hide_after = self.bar.hide_after.min(30_000);
         self.bar.leave_distance = self.bar.leave_distance.min(2000);
+        self.search.start_rows = self.search.start_rows.min(SearchCfg::ROWS_MAX);
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
         self.home.break_minutes = self.home.break_minutes.clamp(0, 60);

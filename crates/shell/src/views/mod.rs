@@ -294,6 +294,13 @@ pub fn draw(ui: &mut Ui, w: &What) {
 
 pub use bar::{piece, piece_look, singing};
 pub use home::{crowded_out, day, day_row};
+/// See `Out::tail` and `Out::foot`. Only Start has them.
+pub fn tail(ui: &Ui) {
+    start::tail(ui);
+}
+pub fn foot(ui: &Ui) {
+    start::foot(ui);
+}
 /// What a scrolled part is painted from, as one number. As long as it stays the same, painting it again would change nothing
 /// but pictures that have come. `None`: nobody knows.
 pub fn stamp(st: &State, w: &What) -> Option<u64> {

@@ -88,6 +88,8 @@ pub enum Tick {
     Lyrics,
     /// A shortcut has rested over another shortcut.
     StartGroup,
+    /// The pins scroll on under the one that is held at their end.
+    Nudge,
     /// One that was let go is in its place.
     Landed,
     /// Some pictures have come, and more may be right behind them.
@@ -322,6 +324,8 @@ pub struct App {
     pub dropping: bool,
     /// The list whose edge it is at.
     pub edge: Option<(isize, Slot)>,
+    /// Where the pointer is on an edge that Start can be pulled by, and whether that is the lower one.
+    pub pull: Option<(isize, Slot, bool)>,
     /// The window that is shown whole while pointing at its preview, or 0 for the desktop.
     pub peeked: Option<isize>,
     /// Where it is, on which input window.
@@ -372,7 +376,7 @@ pub struct App {
     pub revealed: Option<isize>,
     /// The bar stays until then, although the pointer has gone.
     lingers: Instant,
-    leaving: Leaving,
+    pub leaving: Leaving,
     /// Until then the pill that is no longer pinned draws its panel in. After that it leaves.
     draws_in: Instant,
     pub game: bool,
@@ -536,6 +540,7 @@ impl App {
             blinks: Default::default(),
             hover: None,
             edge: None,
+            pull: None,
             dropping: false,
             peeked: None,
             pointer: None,
@@ -952,6 +957,7 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         match t {
+            Tick::Nudge => self.scroll_pins(),
             Tick::StartGroup => self.arm_start_group(),
             Tick::Landed => {
                 self.st.pin_drag.take_if(|d| d.lands());
@@ -3787,6 +3793,13 @@ impl App {
         let was = self.st.cfg.clone();
         f(&mut self.st.cfg);
         self.changed(was);
+    }
+    /// The same for the height of Start while it is pulled, which concerns nothing else and has to keep up with the pointer.
+    pub fn set_start_rows(&mut self, n: usize) {
+        self.st.cfg.search.start_rows = n as u8;
+        self.unsaved.config = true;
+        self.later(Tick::Save, 400);
+        self.dirty |= topic::VIEW;
     }
     /// Apart from `set`, or the program would hold a copy of all this for every one of its callers.
     fn changed(&mut self, was: Config) {

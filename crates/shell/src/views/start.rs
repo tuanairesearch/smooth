@@ -3,14 +3,14 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::applist::{self, Row};
 use smooth_core::color::{rgb, Color};
-use smooth_core::config::{AppsAs, StartAt, StartSize};
+use smooth_core::config::{AppsAs, SearchCfg, StartAt, StartSize};
 use smooth_core::i18n::tr;
 use smooth_core::start::{Pin, Target, Tile};
 use smooth_core::{rect, Rect};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 const PAD: f32 = 18.0;
-const TILE: f32 = 92.0;
+pub const TILE: f32 = 92.0;
 const COLUMN: f32 = 604.0 / 6.0;
 pub const ICON_SIZE: f32 = 40.0;
 pub const FOLDER_RADIUS: f32 = 11.5;
@@ -22,6 +22,9 @@ const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
+/// Everything but what is between that line and the buttons at the bottom.
+const FRAME: f32 = PAD + 48.0 + 6.0 + HEADER + 10.0 + FOOT + PAD;
+const FOOT: f32 = 40.0;
 /// What stands above the recent files, below the pins.
 const HEADING: f32 = 34.0;
 const FILE: f32 = 48.0;
@@ -30,13 +33,15 @@ const LETTER: f32 = 30.0;
 const APP: f32 = 42.0;
 const AZ: &str = "A–Z";
 
-/// How many apps are next to each other, how many rows of pins there are before one has to scroll, and how many of all apps
-/// where the pins are too few to make room for them.
-fn shape(st: &State) -> (usize, usize, f32) {
+const MOST: usize = SearchCfg::ROWS_MAX as usize;
+
+/// How many apps are next to each other, and how many rows of them there are at least and at most as long as nobody has
+/// said how many.
+fn shape(st: &State) -> (usize, usize, usize) {
     match st.cfg.search.start_size {
-        StartSize::Small => (5, 3, 3.4),
-        StartSize::Normal => (6, 4, 4.4),
-        StartSize::Large => (8, 5, 5.4),
+        StartSize::Small => (5, 2, 3),
+        StartSize::Normal => (6, 3, 4),
+        StartSize::Large => (8, 3, 5),
     }
 }
 /// How many pins are next to each other, in Start itself and in a folder.
@@ -93,34 +98,65 @@ fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
 }
 
-/// The pins, up to that many rows of them, and the recent files.
-fn first_height(st: &State, most: usize) -> f32 {
-    let mut h = 0.0;
-    if st.cfg.search.pinned {
-        let count = st.cfg.bar.start_pins.as_ref().map_or_else(|| st.pins().len(), |p| p.0.len());
-        h += count.div_ceil(cols(st, false)).clamp(1, most) as f32 * TILE;
+/// How many rows all of the pins need.
+fn pin_rows(st: &State) -> usize {
+    let count = st.cfg.bar.start_pins.as_ref().map_or_else(|| st.pins().len(), |p| p.0.len());
+    count.div_ceil(cols(st, false)).max(1)
+}
+/// The height there is between the first line and the buttons at the bottom, on that screen.
+fn room(st: &State, ctx: Ctx) -> f32 {
+    ctx.h - margins(st) - FRAME
+}
+/// How many rows of recent files stand below the pins. On a low screen the pins go first.
+fn file_rows(st: &State, ctx: Ctx) -> usize {
+    let fit = (room(st, ctx) - TILE - HEADING) / FILE;
+    recent(st).div_ceil(2).min(fit.max(0.0) as usize)
+}
+fn files_height(rows: usize) -> f32 {
+    if rows == 0 {
+        0.0
+    } else {
+        HEADING + rows as f32 * FILE
     }
-    match recent(st) {
-        0 => h,
-        // Without pins they stand right below the first line.
-        n => h + if st.cfg.search.pinned { HEADING } else { 0.0 } + n.div_ceil(2) as f32 * FILE,
-    }
+}
+/// How many rows of pins, or of all apps, can be seen: as many as somebody wants, or as there are. The others scroll.
+pub fn shown_rows(st: &State, ctx: Ctx) -> usize {
+    let (_, least, most) = shape(st);
+    let want = match st.cfg.search.start_rows {
+        0 if st.cfg.search.pinned => pin_rows(st).clamp(least, most),
+        0 => most,
+        n => n.into(),
+    };
+    want.min(most_rows(st, ctx))
+}
+/// How many fit on that screen, beside the recent files.
+pub fn most_rows(st: &State, ctx: Ctx) -> usize {
+    let files = if st.cfg.search.pinned { files_height(file_rows(st, ctx)) } else { 0.0 };
+    (((room(st, ctx) - files) / TILE).max(1.0) as usize).min(MOST)
+}
+/// How many it has once it was pulled that much taller: it goes from one whole row to the next.
+pub fn pulled(rows: usize, by: f32) -> usize {
+    (rows as f32 + by / TILE).round().max(1.0) as usize
+}
+/// Can it be pulled taller? Without pins the first page has nothing that could need the room.
+fn pulls(st: &State) -> bool {
+    st.cfg.search.pinned || all(st)
 }
 fn list_height(st: &State) -> f32 {
     match st.cfg.search.apps_as {
-        _ if !all(st) => first_height(st, usize::MAX),
+        _ if !all(st) && st.cfg.search.pinned => pin_rows(st) as f32 * TILE,
+        _ if !all(st) => recent(st).div_ceil(2) as f32 * FILE,
         AppsAs::Grid => listed(st).len().div_ceil(cols(st, false)) as f32 * TILE,
         AppsAs::List => rows(st).iter().map(row_height).sum::<f32>(),
     }
 }
-/// How much of it can be seen. Both pages are the same size, as long as that leaves room for some apps.
-fn shown_height(st: &State, all: bool) -> f32 {
-    let (_, pins, apps) = shape(st);
-    let first = first_height(st, pins);
-    if all && first < 0.75 * apps * TILE {
-        (apps * TILE).min(list_height(st)).max(first)
-    } else {
-        first
+/// How much is between the first line and the buttons at the bottom. With pins both pages are the same size.
+fn shown_height(st: &State, ctx: Ctx, all: bool) -> f32 {
+    let rows = shown_rows(st, ctx) as f32 * TILE;
+    match st.cfg.search.pinned {
+        true => rows + files_height(file_rows(st, ctx)),
+        false if all => rows,
+        false => recent(st).div_ceil(2) as f32 * FILE,
     }
 }
 
@@ -136,9 +172,16 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 /// While nothing is looked for.
 fn rest(st: &State, ctx: Ctx, all: bool) -> (f32, f32) {
     let w = 2.0 * PAD + shape(st).0 as f32 * COLUMN;
-    // In the middle of the screen it leaves the bar alone.
-    let room = ctx.h - if st.cfg.search.start_at == StartAt::Middle { (2.0 * crate::layout::strip(st)).max(120.0) } else { 24.0 };
-    (w.min(ctx.w - 24.0), (PAD + 48.0 + 6.0 + HEADER + shown_height(st, all) + 10.0 + 40.0 + PAD).min(room))
+    (w.min(ctx.w - 24.0), (FRAME + shown_height(st, ctx, all)).min(ctx.h - margins(st)))
+}
+/// What it leaves free above and below. In the middle of the screen that is the bar, on both sides.
+fn margins(st: &State) -> f32 {
+    let strip = crate::layout::strip(st);
+    match st.cfg.search.start_at {
+        StartAt::Middle => (2.0 * strip).max(120.0),
+        _ if st.cfg.bar.edge.upright() => 24.0,
+        _ => 24.0 + strip,
+    }
 }
 /// Where it is in the middle of the screen. The field stays where it is when typing turns Start into search, and from one page
 /// to the other.
@@ -148,7 +191,7 @@ pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
 }
 
 pub fn draw(ui: &mut Ui) {
-    let (st, c) = (ui.st, ui.c);
+    let st = ui.st;
     let mut a = ui.p.area().inset(PAD, PAD);
     ui.field(a.cut_top(48.0), Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
     if searching(st) {
@@ -156,7 +199,7 @@ pub fn draw(ui: &mut Ui) {
         return results(ui, a);
     }
     a.cut_top(6.0);
-    let mut foot = a.cut_bottom(40.0);
+    let foot = a.cut_bottom(FOOT);
     a.cut_bottom(10.0);
     // Painted apart, as it leaves with its list.
     let head = a.cut_top(HEADER);
@@ -164,8 +207,22 @@ pub fn draw(ui: &mut Ui) {
         let s = ui.spot(b.r, b.name, 10.0, b.act);
         s.tip = b.tip.then(|| b.name.into());
     }
-    (ui.out.head, ui.out.body) = (Some(head), Some((a, list_height(st))));
-
+    // Below the pins, which scroll by themselves.
+    let files = if st.cfg.search.pinned && !all(st) { file_rows(st, ui.ctx) } else { 0 };
+    if files > 0 {
+        let r = a.cut_bottom(files_height(files));
+        ui.out.tail = Some(r);
+        file_spots(ui, rect(r.x, r.y + HEADING, r.w, r.h - HEADING));
+    }
+    (ui.out.head, ui.out.body, ui.out.foot, ui.out.pull) = (Some(head), Some((a, list_height(st))), Some(foot), pulls(st));
+    let (me, buttons) = bottom(st, foot);
+    ui.spot(me.inset(-4.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
+    for (r, _, l, act) in buttons {
+        ui.spot(r, l, r.h / 2.0, act).tip = Some(l.into());
+    }
+}
+/// The user and the buttons at the bottom.
+fn bottom(st: &State, mut foot: Rect) -> (Rect, Vec<(Rect, char, &'static str, Act)>) {
     // From the right. The first one behind a menu, so that no single click turns the computer off.
     let mut buttons =
         vec![(g::POWER, tr("Power"), Act::Open(What::Menu(Menu::Power))), (g::LOCK, tr("Lock"), Act::Session(Session::Lock)), (g::SETTINGS, tr("Windows settings"), Act::Url("ms-settings:".into()))];
@@ -177,6 +234,12 @@ pub fn draw(ui: &mut Ui) {
         );
     }
     let me = foot.cut_left((foot.w - 40.0 * buttons.len() as f32).min(260.0));
+    (me, buttons.into_iter().map(|(gl, l, act)| (foot.cut_right(40.0).center(36.0, 36.0), gl, l, act)).collect())
+}
+/// They are painted apart, as they stay where they are when Start is pulled taller.
+pub fn foot(ui: &Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let (me, buttons) = bottom(st, ui.p.area());
     let pic = rect(me.x, me.cy() - 15.0, 30.0, 30.0);
     let name = Some(st.cfg.general.name.trim()).filter(|n| !n.is_empty()).unwrap_or(&st.user);
     match st.user_picture.as_ref().and_then(|p| st.icon(p)) {
@@ -188,10 +251,32 @@ pub fn draw(ui: &mut Ui) {
         }
     }
     ui.text(name, rect(pic.right() + 10.0, me.y, me.w - 40.0, me.h), 13.0, 600, c.text);
-    ui.spot(me.inset(-4.0, 1.0), tr("Account settings"), 16.0, Act::Url("ms-settings:yourinfo".into()));
-    for (gl, l, act) in buttons {
-        let b = foot.cut_right(40.0);
-        ui.icon_button(b.center(36.0, 36.0), gl, l, act).tip = Some(l.into());
+    for (r, glyph, ..) in buttons {
+        ui.p.icon(glyph, r, 15.0, c.dim);
+    }
+}
+/// So do the recent files below the pins.
+pub fn tail(ui: &Ui) {
+    let mut a = ui.p.area();
+    ui.text(tr("Recent"), a.cut_top(HEADING).inset(6.0, 0.0), 13.0, 600, ui.c.dim);
+    paint_files(ui, a);
+}
+/// Where the recent files are, as many as have room there.
+fn files(st: &State, mut a: Rect) -> Vec<(&(String, String), Rect)> {
+    let rows = (a.h / FILE).round() as usize;
+    st.recent[..recent(st)].chunks(2).take(rows).flat_map(|row| row.iter().zip(a.cut_top(FILE).columns(2, 6.0)).map(|(f, r)| (f, r.inset(2.0, 2.0)))).collect()
+}
+fn file_spots(ui: &mut Ui, a: Rect) {
+    for ((name, path), r) in files(ui.st, a) {
+        ui.spot(r, name, 12.0, Act::Url(path.clone())).alt = Act::Open(What::Menu(Menu::File(path.clone())));
+    }
+}
+fn paint_files(ui: &Ui, a: Rect) {
+    for ((name, path), mut r) in files(ui.st, a) {
+        r.cut_left(8.0);
+        ui.picture(&IconRef::File(path.clone()), r.cut_left(28.0).center(26.0, 26.0));
+        r.cut_left(10.0);
+        ui.text(name, r, 12.5, 400, ui.c.text);
     }
 }
 /// A button at the end of the line above the list.
@@ -482,28 +567,14 @@ fn grid(ui: &mut Ui, a: &mut Rect, folder: Option<u32>) {
 }
 
 pub fn body(ui: &mut Ui) {
-    let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
-    if all(st) {
-        return apps(ui, a);
-    }
-    if st.cfg.search.pinned {
+    if all(ui.st) {
+        apps(ui, a);
+    } else if ui.st.cfg.search.pinned {
         grid(ui, &mut a, None);
-    }
-    if recent(st) > 0 {
-        if st.cfg.search.pinned {
-            ui.text(tr("Recent"), a.cut_top(HEADING).inset(6.0, 0.0), 13.0, 600, c.dim);
-        }
-        for row in st.recent[..recent(st)].chunks(2) {
-            for ((name, path), mut r) in row.iter().zip(a.cut_top(FILE).columns(2, 6.0)) {
-                r = r.inset(2.0, 2.0);
-                ui.spot(r, name, 12.0, Act::Url(path.clone())).alt = Act::Open(What::Menu(Menu::File(path.clone())));
-                r.cut_left(8.0);
-                ui.picture(&IconRef::File(path.clone()), r.cut_left(28.0).center(26.0, 26.0));
-                r.cut_left(10.0);
-                ui.text(name, r, 12.5, 400, c.text);
-            }
-        }
+    } else {
+        file_spots(ui, a);
+        paint_files(ui, a);
     }
 }
 
@@ -683,16 +754,53 @@ mod tests {
         st.all_apps = true;
         assert!(all(&st) && list_height(&st) == 10.0 * TILE && list_height(&st) > short);
         assert_eq!(size(&st, ctx), pins, "only the list changes, not the panel");
-        // With hardly any pins there would be no room for the apps.
-        st.taskbar_pins.truncate(1);
-        assert!(size(&st, ctx).1 > pins.1 - TILE);
-        st.all_apps = false;
-        assert!(size(&st, ctx).1 < pins.1 - TILE);
         // Without a page of pins there is nothing to go back to, and without apps nothing to go to.
         (st.cfg.search.pinned, st.cfg.search.recent) = (false, false);
         assert!(all(&st) && !apart(&st));
         (st.cfg.search.pinned, st.cfg.search.all_apps, st.all_apps) = (true, false, true);
         assert!(!all(&st));
+    }
+    #[test]
+    fn start_is_as_high_as_somebody_wants_and_the_screen_allows() {
+        let mut st = state(Config::default());
+        let on = |h| Ctx { apps: 0, monitor: 0, w: 1920.0, h };
+        let ctx = on(1080.0);
+        let pin = |st: &mut State, n: usize| st.taskbar_pins = (0..n).map(|i| i.to_string()).collect();
+        st.recent = (0..6).map(|i| (format!("{i}.txt"), format!(r"C:\{i}.txt"))).collect();
+        // By itself: never flat, however few there are, and no tower, however many.
+        let rows = [0, 1, 4, 18, 19, 24, 25, 90].map(|n| {
+            pin(&mut st, n);
+            shown_rows(&st, ctx)
+        });
+        assert_eq!(rows, [3, 3, 3, 3, 4, 4, 4, 4]);
+        // Asked for: exactly as many. The recent files stay as they are, and the pins that have no room scroll.
+        pin(&mut st, 50);
+        let height = |st: &State, h| size(st, on(h)).1;
+        for n in 1..=5 {
+            st.cfg.search.start_rows = n;
+            assert_eq!(height(&st, 1080.0), FRAME + n as f32 * TILE + files_height(3), "{n} rows");
+            assert!(list_height(&st) == 9.0 * TILE);
+        }
+        // Never higher than the screen, and down there the files make room before the last row of pins does.
+        st.cfg.search.start_rows = 200;
+        assert!(shown_rows(&st, on(4000.0)) == MOST);
+        for h in [400.0, 480.0, 540.0, 600.0, 720.0, 768.0, 900.0, 1080.0, 1440.0] {
+            let (rows, files) = (shown_rows(&st, on(h)), file_rows(&st, on(h)));
+            assert!(rows >= 1 && height(&st, h) <= h - margins(&st), "{rows} rows and {files} of files on {h}");
+            assert!(FRAME + rows as f32 * TILE + files_height(files) <= h - margins(&st) || rows == 1 && files == 0);
+            // Another page is never another size.
+            let first = height(&st, h);
+            (st.all_apps, st.apps) = (true, vec![Default::default()].into());
+            assert_eq!(height(&st, h), first);
+            (st.all_apps, st.apps) = (false, vec![].into());
+        }
+        // Without pins there is only as much as there is to see, and nothing to pull.
+        st.cfg.search.pinned = false;
+        assert!(height(&st, 1080.0) == FRAME + 3.0 * FILE && !pulls(&st));
+    }
+    #[test]
+    fn pulling_goes_from_row_to_row() {
+        assert_eq!([0.0, 40.0, 50.0, 137.0, 140.0, -50.0, -900.0].map(|by| pulled(3, by)), [3, 3, 4, 4, 5, 2, 1]);
     }
     #[test]
     fn each_app_has_its_quarter_of_the_folder() {

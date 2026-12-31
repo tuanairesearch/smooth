@@ -449,6 +449,13 @@ of its pop-ups were told in the pill since somebody last looked at it.
 The numbers of apps from the Store are not sent to any window. They are in the database that notifications are read from, and `badges.rs` waits for
 changes there the same way.
 
+## Start
+
+The first page has the pins and the recent files, the second one all apps; both are the same size. How many rows of pins can be seen is a setting, or
+comes from how many there are, and pulling Start by its edge changes it from row to row. The pins scroll, the recent files stay below them. While the
+glass grows, the page hangs on its upper edge and the files and buttons on the lower one (`Glass::hang` and `Glass::lag`), so neither has to be told
+where the glass is just now.
+
 ## Search
 
 `core/search.rs` gives every name points for what was typed: the name itself, its beginning, the beginning of a word, first letters, letters

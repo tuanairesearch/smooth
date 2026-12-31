@@ -141,6 +141,7 @@ thread_local! {
     static LINES: Cell<Option<u32>> = const { Cell::new(None) };
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
+    static PULL_CURSOR: Cell<bool> = const { Cell::new(false) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
@@ -192,10 +193,24 @@ fn finger(w: WPARAM) -> bool {
 /// The pointer over text: a text cursor.
 pub fn text_cursor(on: bool) {
     if TEXT_CURSOR.replace(on) != on {
-        unsafe {
-            if let Ok(c) = LoadCursorW(None, if on { IDC_IBEAM } else { IDC_ARROW }) {
-                SetCursor(Some(c));
-            }
+        set_cursor();
+    }
+}
+/// The pointer over an edge that can be pulled up and down.
+pub fn pull_cursor(on: bool) {
+    if PULL_CURSOR.replace(on) != on {
+        set_cursor();
+    }
+}
+fn set_cursor() {
+    let shape = match (PULL_CURSOR.get(), TEXT_CURSOR.get()) {
+        (true, _) => IDC_SIZENS,
+        (_, true) => IDC_IBEAM,
+        _ => IDC_ARROW,
+    };
+    unsafe {
+        if let Ok(c) = LoadCursorW(None, shape) {
+            SetCursor(Some(c));
         }
     }
 }
@@ -258,9 +273,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Wheel(me, Wheel::new((w.0 >> 16) as i16 as i32), x, y));
             }
             WM_SETCURSOR => {
-                if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
-                    SetCursor(Some(c));
-                }
+                set_cursor();
                 return LRESULT(1);
             }
             WM_MOUSEACTIVATE => return LRESULT(if takes_front(h) { MA_ACTIVATE } else { MA_NOACTIVATE } as isize),

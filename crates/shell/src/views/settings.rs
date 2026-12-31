@@ -459,6 +459,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.windows_start",
             "search.start_at",
             "search.start_size",
+            "search.start_rows",
             "search.pinned",
             "search.recent",
             "search.places",
@@ -1092,6 +1093,18 @@ fn search(l: &mut List) {
     let put = |to: StartAt| -> Change { Rc::new(move |c: &mut Config| c.search.start_at = to) };
     l.pick(tr("Where Start opens"), "", &places.iter().map(|(name, to)| (*name, now == *to, put(*to))).collect::<Vec<_>>());
     l.pick(tr("Size of Start"), "", picks!(cfg.search.start_size, search.start_size; tr("Small") => StartSize::Small, tr("Normal") => StartSize::Normal, tr("Large") => StartSize::Large));
+    if cfg.search.pinned || cfg.search.all_apps {
+        // The one it was pulled to may be none of those that are offered.
+        let mut rows = vec![0, 2, 3, 4, 5, 6];
+        if !rows.contains(&cfg.search.start_rows) {
+            rows.push(cfg.search.start_rows);
+            rows.sort();
+        }
+        let names: Vec<String> = rows.iter().map(|n| if *n == 0 { tr("Automatic").into() } else { n.to_string() }).collect();
+        let set = |n: u8| -> Change { Rc::new(move |c: &mut Config| c.search.start_rows = n) };
+        let picks: Vec<_> = rows.iter().zip(&names).map(|(n, name)| (name.as_str(), *n == cfg.search.start_rows, set(*n))).collect();
+        l.pick(tr("Rows of apps in Start"), tr("Or pull Start by its edge"), &picks);
+    }
     l.toggle(tr("Show pinned apps"), "", cfg.search.pinned, |c| c.search.pinned ^= true);
     if cfg.search.pinned {
         l.button(tr("Pins of the Windows menu"), tr("Adds them to those here, once. What is in a folder comes as single apps"), tr("Take over"), Act::TakePins);

@@ -1262,6 +1262,11 @@ impl Overlay {
         let f = self.surface(s)?;
         f.page.edge(x - f.rect.x, y - f.rect.y)
     }
+    /// Whether a panel can be pulled taller there, see `Surface::pull`.
+    pub fn pull(&self, s: Slot, x: f32, y: f32) -> Option<(bool, f32)> {
+        let f = self.surface(s)?;
+        f.pull(x - f.rect.x, y - f.rect.y)
+    }
     /// How far a point is from the open panel, 0 inside it.
     pub fn gap(&self, x: f32, y: f32) -> Option<f32> {
         let grown = self.bar.iter().map(|b| &b.1).filter(|s| !matches!(s.what, What::Island(_)));

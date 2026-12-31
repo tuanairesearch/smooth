@@ -244,6 +244,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        // Fewer pins than there is room for, and more.
+        "start-few" => {
+            st.taskbar_pins.truncate(4);
+            What::Start
+        }
+        "start-many" => {
+            st.taskbar_pins = st.apps.iter().map(|a| a.id.clone()).cycle().take(27).collect();
+            st.cfg.search.start_rows = 2;
+            What::Start
+        }
+        "start-tall" => {
+            st.cfg.search.start_rows = 6;
+            What::Start
+        }
         "start-all" => {
             st.all_apps = true;
             What::Start
@@ -773,6 +787,11 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                     if let Some(h) = out.head {
                         p.inner(h, |p| views::head(&Ui::new(p, &st, ctx), &what));
                     }
+                    for (r, view) in [(out.tail, views::tail as fn(&Ui)), (out.foot, views::foot)] {
+                        if let Some(r) = r {
+                            p.inner(r, |p| view(&Ui::new(p, &st, ctx)));
+                        }
+                    }
                     if let Some((a, h)) = out.body {
                         p.clip(a);
                         p.inner(rect(a.x, a.y, a.w, h), |p| views::body(&mut Ui::new(p, &st, ctx), &what));
@@ -883,6 +902,11 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
         }
         if let Some(h) = out.head {
             p.inner(h, |p| views::head(&Ui::new(p, st, ctx), w));
+        }
+        for (r, view) in [(out.tail, views::tail as fn(&Ui)), (out.foot, views::foot)] {
+            if let Some(r) = r {
+                p.inner(r, |p| view(&Ui::new(p, st, ctx)));
+            }
         }
         if let Some((r, h)) = out.body {
             p.clip(r);

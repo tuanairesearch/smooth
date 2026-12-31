@@ -15,6 +15,7 @@ use smooth_core::date::Date;
 use smooth_core::start::{Target, Tile, Zone};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -53,6 +54,12 @@ const PUSHED: f32 = 0.3;
 const ASIDE: f32 = 0.3;
 /// How far a notch of the wheel goes in Start, whose rows are higher than others.
 const NOTCH: f32 = 1.5;
+/// How deep the edges of a list are where it fades out. In Start whole rows can be seen, and their names are not to fade.
+const SOFT: f32 = 26.0;
+const SHORT: f32 = 13.0;
+/// How deep the edge is that Start can be pulled by, and the mark that shows there.
+const RIM: f32 = 13.0;
+const GRIPS: (f32, f32) = (44.0, 4.0);
 /// How wide the edge is that a list can be dragged by.
 const GRIP: f32 = 8.0;
 
@@ -160,10 +167,19 @@ impl Fold {
 }
 
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
+struct Tail {
+    layer: Layer,
+    size: (f32, f32),
+    /// Pictures that were not there when it was painted.
+    missed: HashSet<String>,
+}
 struct Body {
     /// The line above it and the window onto the rest, which `scroller` moves behind.
     whole: ContainerVisual,
+    window: InsetClip,
     head: Option<Layer>,
+    /// What stands below it and does not scroll, on `Page::low`.
+    tail: Option<Tail>,
     scroller: ContainerVisual,
     /// With the pictures that were not there yet when they were painted.
     strips: BTreeMap<i32, (Layer, HashSet<String>)>,
@@ -204,6 +220,14 @@ fn hover(cx: &Cx, area: (f32, f32)) -> Result<Frame> {
     }
 }
 
+impl Tail {
+    fn paint(&mut self, cx: &Cx) -> Result<()> {
+        cx.st.missed.borrow_mut().clear();
+        self.layer.paint(self.size.0, self.size.1, cx.scale, |p| views::tail(&Ui::new(p, cx.st, cx.ctx)))?;
+        self.missed = cx.st.missed.take();
+        Ok(())
+    }
+}
 impl Body {
     fn new(cx: &Cx, host: &ContainerVisual, area: Rect, total: f32, day: Option<Date>) -> Result<Body> {
         let c = &cx.gfx.compositor;
@@ -213,7 +237,8 @@ impl Body {
         whole.SetOffset(Vector3 { X: a.x, Y: a.y, Z: 0.0 })?;
         whole.Children()?.InsertAtTop(&clip)?;
         clip.SetSize(Vector2 { X: a.w, Y: a.h })?;
-        clip.SetClip(&c.CreateInsetClip()?)?;
+        let window = c.CreateInsetClip()?;
+        clip.SetClip(&window)?;
         let scroller = c.CreateContainerVisual()?;
         clip.Children()?.InsertAtTop(&scroller)?;
         let hover = hover(cx, (a.w, total * k))?;
@@ -225,7 +250,9 @@ impl Body {
         host.Children()?.InsertAtTop(&whole)?;
         Ok(Body {
             whole,
+            window,
             head: None,
+            tail: None,
             scroller,
             strips: BTreeMap::new(),
             stamp: None,
@@ -342,7 +369,7 @@ impl Body {
             let top = (y * k).round();
             l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
             if self.limit() > 0.0 {
-                soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, 26.0 * k)?;
+                soft_edges(cx.gfx, l, &self.scroller.cast()?, top, self.area.h * k, self.total * k, if *w == What::Start { SHORT } else { SOFT } * k)?;
             }
             self.scroller.Children()?.InsertAtBottom(&l.visual)?;
         }
@@ -361,7 +388,11 @@ impl Body {
                 kids.Remove(&l.visual)?;
             }
         }
-        Ok(())
+        self.tail.as_mut().filter(|t| cx.st.came(&t.missed)).map_or(Ok(()), |t| t.paint(cx))
+    }
+    /// All of it that comes and goes as one.
+    fn sides(&self) -> Result<Vec<Visual>> {
+        self.tail.iter().map(|t| t.layer.visual.cast()).chain([self.whole.cast()]).collect()
     }
     /// Paint one more strip before anybody scrolls there. Returns whether there are others.
     fn ahead(&mut self, cx: &Cx, w: &What) -> Result<bool> {
@@ -387,16 +418,21 @@ impl Body {
     fn come(&self, cx: &Cx, side: f32) -> Result<()> {
         let on = cx.motion.follow().filter(|_| side != 0.0).map(|s| Spring::new(s.omega, 1.0));
         let x = px(self.area, cx.scale).x;
-        fade(&self.whole, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
-        go(&self.whole, h!("Offset.X"), on.map(|_| x + self.aside(cx, side)), x, on, Duration::ZERO)
+        for v in self.sides()? {
+            fade(&v, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+            go(&v, h!("Offset.X"), on.map(|_| x + self.aside(cx, side)), x, on, Duration::ZERO)?;
+        }
+        Ok(())
     }
     /// Leave to the other side. Returns how long it can still be seen.
     fn part(&self, cx: &Cx, side: f32) -> Result<Duration> {
         let on = cx.motion.follow().filter(|_| side != 0.0).map(|s| Spring::new(s.omega, 1.0));
         let time = if on.is_some() { cx.motion.content_in() } else { cx.motion.content_out() };
-        fade(&self.whole, None, 0.0, time, Duration::ZERO)?;
-        if on.is_some() {
-            go(&self.whole, h!("Offset.X"), None, px(self.area, cx.scale).x - self.aside(cx, side), on, Duration::ZERO)?;
+        for v in self.sides()? {
+            fade(&v, None, 0.0, time, Duration::ZERO)?;
+            if on.is_some() {
+                go(&v, h!("Offset.X"), None, px(self.area, cx.scale).x - self.aside(cx, side), on, Duration::ZERO)?;
+            }
         }
         Ok(time)
     }
@@ -418,6 +454,24 @@ impl Body {
         l.paint(at.w, at.h, cx.scale, |p| views::head(&Ui::new(p, cx.st, cx.ctx), w))?;
         self.head = Some(l);
         Ok(())
+    }
+    /// The same below it. `low`: what that lies on, `at`: on the page.
+    fn below(&mut self, cx: &Cx, low: &ContainerVisual, at: Option<Rect>) -> Result<()> {
+        let was = self.tail.take();
+        let Some(at) = at else {
+            return was.map_or(Ok(()), |t| low.Children()?.Remove(&t.layer.visual));
+        };
+        let layer = match was {
+            Some(t) => t.layer,
+            None => {
+                let l = cx.gfx.layer()?;
+                low.Children()?.InsertAtTop(&l.visual)?;
+                l
+            }
+        };
+        let r = px(at, cx.scale);
+        glide(&layer.visual, r.x, r.y, None)?;
+        self.tail.insert(Tail { layer, size: (at.w, at.h), missed: HashSet::new() }).paint(cx)
     }
     /// Keep in the middle what belongs there. A list that has only just come begins with it.
     fn middle(&mut self, cx: &Cx, w: &What) -> Result<()> {
@@ -970,6 +1024,12 @@ pub struct Page {
     root: ContainerVisual,
     above: ContainerVisual,
     chrome: Layer,
+    /// Holds what belongs to the lower edge when the page is pulled taller, and the part of the chrome there.
+    low: Option<(ContainerVisual, Layer)>,
+    /// Is that so just now? Otherwise all of it is tied to the point that stays.
+    apart: Cell<bool>,
+    /// The mark at the edge it can be pulled by, and whether that is the lower one.
+    grip: Option<(Layer, bool)>,
     /// Pictures that were not there when that was painted.
     missed: HashSet<String>,
     size: Rect,
@@ -1020,6 +1080,9 @@ impl Page {
             root,
             above,
             chrome,
+            low: None,
+            apart: Cell::new(false),
+            grip: None,
             missed: HashSet::new(),
             size: Rect::default(),
             body: None,
@@ -1077,11 +1140,15 @@ impl Page {
                 if swap {
                     b.scroll = 0.0;
                     let side = views::side(cx.st, w);
+                    if let Some((low, _)) = &self.low {
+                        b.below(cx, low, self.out.tail)?;
+                    }
                     b.come(cx, side)?;
                     if let Some(old) = was {
                         self.retire(cx, old, side)?;
                     }
                 } else if let Some(mut old) = was {
+                    b.tail = old.tail.take();
                     // What moves there goes on, although the list has become shorter.
                     for (t, p) in std::mem::take(&mut old.pins) {
                         old.scroller.Children()?.Remove(&p.host)?;
@@ -1089,24 +1156,38 @@ impl Page {
                         b.pins.insert(t, p);
                     }
                     b.scroll = if old.day == day { old.scroll.clamp(0.0, b.limit()) } else { 0.0 };
+                    // There is room for more of it now, which comes down from above.
+                    let from = Some(old.scroll).filter(|s| *s != b.scroll && *w == What::Start && old.day == day);
                     if old.day == day {
                         self.drop_part(&old.whole);
                     } else {
                         self.retire(cx, old, 0.0)?;
                     }
-                    glide(&b.scroller, 0.0, -(b.scroll * cx.scale).round(), None)?;
+                    let on = self.with.filter(|_| from.is_some());
+                    b.way = from.zip(on).map(|(s, on)| (Instant::now(), s, 0.0, on));
+                    glide(&b.scroller, 0.0, -(from.unwrap_or(b.scroll) * cx.scale).round(), None)?;
+                    if from.is_some() {
+                        go(&b.scroller, h!("Offset.Y"), from.map(|s| -(s * cx.scale).round()), -(b.scroll * cx.scale).round(), on, Duration::ZERO)?;
+                    }
                 }
                 // It must be in its place before it is seen for the first time.
                 b.mark(cx.scale, None)?;
+                if *w == What::Start && b.limit() > 0.0 {
+                    // Nothing is cut off there, so one would not know that there is more.
+                    b.glimpse(cx)?;
+                }
                 b
             }
         };
         // A bubble has come or gone, somebody writes, the list of apps was read again: mostly nothing here is different.
         let stamp = views::stamp(cx.st, w);
-        let same = stamp.is_some() && b.stamp == stamp && !b.strips.is_empty() && b.strips.values().map(|s| &s.0).chain(&b.head).all(|l| !l.stale());
+        let same = stamp.is_some() && b.stamp == stamp && !b.strips.is_empty() && b.strips.values().map(|s| &s.0).chain(&b.head).chain(b.tail.iter().map(|t| &t.layer)).all(|l| !l.stale());
         b.stamp = stamp;
         if let Some(at) = self.out.head.filter(|_| day.is_none() && !same) {
             b.title(cx, w, at)?;
+        }
+        if let Some((low, _)) = self.low.as_ref().filter(|_| day.is_none() && !same && !swap) {
+            b.below(cx, low, self.out.tail)?;
         }
         if same {
             b.fill_in(cx, w)?;
@@ -1116,10 +1197,66 @@ impl Page {
         Ok(Some(b))
     }
 
+    /// Paint what stays at the lower edge, and tie it to that.
+    fn bottom(&mut self, cx: &Cx, glass: &Glass, sized: bool) -> Result<()> {
+        let Some(at) = self.out.foot else { return Ok(()) };
+        if self.low.is_none() {
+            let (low, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
+            low.Children()?.InsertAtTop(&l.visual)?;
+            self.root.Children()?.InsertAtTop(&low)?;
+            self.low = Some((low, l));
+        }
+        let (low, l) = self.low.as_ref().unwrap();
+        let r = px(at, cx.scale);
+        glide(&l.visual, r.x, r.y, None)?;
+        l.paint(at.w, at.h, cx.scale, |p| views::foot(&Ui::new(p, cx.st, cx.ctx)))?;
+        if self.apart.get() && sized {
+            glass.lag(low, h!("Offset.Y"), self.size.h, 1)?;
+        }
+        self.place_grip(cx.scale)
+    }
+    /// Tie all of it to the point that stays while the glass grows, as it was before it was pulled. Nothing moves, since the
+    /// glass is as large as the page.
+    fn join(&self, glass: &Glass) -> Result<()> {
+        if !self.apart.replace(false) {
+            return Ok(());
+        }
+        glass.pin(&self.root, self.size.w, self.size.h)?;
+        if let Some((low, _)) = &self.low {
+            put(low, h!("Offset.Y"), 0.0)?;
+        }
+        self.body.as_ref().map_or(Ok(()), |b| put(&b.window, h!("BottomInset"), 0.0))
+    }
+    /// The pointer is where the page can be pulled, at the lower edge or at the upper one, or no longer.
+    pub fn grip(&mut self, cx: &Cx, lower: Option<bool>) -> Result<()> {
+        let Some(lower) = lower else {
+            return self.grip.as_ref().map_or(Ok(()), |(l, _)| fade(&l.visual, None, 0.0, cx.motion.content_out(), Duration::ZERO));
+        };
+        if self.grip.is_none() {
+            let l = cx.gfx.layer()?;
+            l.paint(GRIPS.0, GRIPS.1, cx.scale, |p| p.fill(p.area(), GRIPS.1 / 2.0, cx.st.pal.faint))?;
+            self.root.Children()?.InsertAtTop(&l.visual)?;
+            fade(&l.visual, None, 0.0, Duration::ZERO, Duration::ZERO)?;
+            self.grip = Some((l, lower));
+        }
+        let Some((l, side)) = &mut self.grip else { return Ok(()) };
+        *side = lower;
+        fade(&l.visual, None, 1.0, cx.motion.content_in(), Duration::ZERO)?;
+        self.place_grip(cx.scale)
+    }
+    fn place_grip(&self, k: f32) -> Result<()> {
+        let Some((l, lower)) = &self.grip else { return Ok(()) };
+        let y = if *lower { self.size.h - (GRIPS.1 + 6.0) * k } else { 6.0 * k };
+        glide(&l.visual, ((self.size.w - GRIPS.0 * k) / 2.0).round(), y.round(), None)
+    }
+
     /// The list that was there fades out under the new one, then goes. `side`: where that comes from.
     fn retire(&mut self, cx: &Cx, old: Body, side: f32) -> Result<()> {
         let out = old.part(cx, side)?;
         self.gone.push((self.root.clone(), old.whole.cast()?, Instant::now() + out));
+        if let Some(((low, _), t)) = self.low.as_ref().zip(old.tail.as_ref()) {
+            self.gone.push((low.clone(), t.layer.visual.cast()?, Instant::now() + out));
+        }
         Ok(())
     }
 
@@ -1141,7 +1278,12 @@ impl Page {
         let (wider, higher) = if was.w > 0.0 { (p.w - was.w, p.h - was.h) } else { (0.0, 0.0) };
         if sized {
             self.size = p;
-            glass.pin(&self.root, p.w, p.h)?;
+            self.apart.set(*w == What::Start && was.w > 0.0);
+            if self.apart.get() {
+                glass.hang(&self.root, p.w, p.h)?;
+            } else {
+                glass.pin(&self.root, p.w, p.h)?;
+            }
             glass.pin(&self.above, p.w, p.h)?;
             // These are as large as the page.
             for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
@@ -1165,8 +1307,9 @@ impl Page {
             views::draw(&mut ui, w);
             out = ui.done();
         })?;
-        self.missed = cx.st.missed.take();
         self.out = out;
+        self.bottom(cx, glass, sized)?;
+        self.missed = cx.st.missed.take();
         if sized && pill && !self.out.pieces.is_empty() {
             // What has no place of its own is at the end or at the lower edge, and stays there.
             let from = (if cx.st.rtl { wider * ax } else { -wider * (1.0 - ax) }, -higher * (1.0 - ay));
@@ -1180,6 +1323,10 @@ impl Page {
         self.sprites(cx)?;
         let (body, day) = (self.body.take(), self.day.take());
         self.body = self.lay(cx, w, body, self.out.body, None, swap)?;
+        if let Some(b) = self.body.as_ref().filter(|_| self.apart.get()) {
+            // Until there is room for all of it, it ends above what is at the lower edge.
+            glass.lag(&b.window, h!("BottomInset"), p.h, -1)?;
+        }
         let listed = day.as_ref().map(|b| b.day);
         self.day = self.lay(cx, w, day, self.out.day, Some(cx.st.day), false)?;
         if let Some(b) = self.day.as_ref().filter(|b| listed != Some(b.day)) {
@@ -1678,9 +1825,26 @@ impl Page {
     pub fn pin_cell(&self, x: f32, y: f32) -> Option<Zone> {
         let b = self.body.as_ref().filter(|b| b.area.contains(x, y))?;
         let (x, y) = (x - b.area.x, y - b.area.y + b.scroll);
-        let (i, r) = b.out.pin_cells.iter().enumerate().find(|(_, r)| r.contains(x, y))?;
+        let Some((i, r)) = b.out.pin_cells.iter().enumerate().find(|(_, r)| r.contains(x, y)) else {
+            // Below the last row there is only room for more: it goes to the end.
+            return b.out.pin_cells.last().filter(|r| y >= r.bottom()).map(|_| Zone::Over(b.out.pin_cells.len()));
+        };
         let along = (x - r.x) / r.w;
         Some(Zone::at(i, if b.rtl { 1.0 - along } else { along }, (y - r.y) / r.h))
+    }
+    /// Whether a pin that is held at `y` is at the end of what can be seen, and there is more that way.
+    pub fn nudges(&self, y: f32) -> Option<f32> {
+        const DEEP: f32 = 26.0;
+        let b = self.body.as_ref().filter(|b| b.limit() > 0.0)?;
+        match y - b.area.y {
+            d if d < DEEP && d > -2.0 * DEEP && b.scroll > 0.0 => Some(-1.0),
+            d if d > b.area.h - DEEP && d < b.area.h + DEEP && b.scroll < b.limit() => Some(1.0),
+            _ => None,
+        }
+    }
+    pub fn nudge(&mut self, cx: &Cx, w: &What, way: f32) -> Result<()> {
+        let Some(b) = &mut self.body else { return Ok(()) };
+        b.go(cx, w, b.scroll + way * views::start::TILE, cx.motion.scroll())
     }
     pub fn spot(&self, p: Place) -> Option<&Spot> {
         match p {
@@ -1955,6 +2119,7 @@ impl Surface {
         let out = motion.content_out();
         // When Start itself is going away, the icon is no longer there.
         let Some(to) = icon else { return self.glass.fade_out(out) };
+        self.page.join(&self.glass)?;
         self.page.leave(out)?;
         self.glass.move_to(to, motion.retreat())?;
         self.glass.fade_out(self.glass.left(Instant::now()))
@@ -2000,7 +2165,7 @@ impl Surface {
             // The pages change places even if they do not move: one of them would stay for good.
             let entered = next.enter(cx.motion, self.glass.anchor());
             let was = std::mem::replace(&mut self.page, next);
-            let left = was.leave(out);
+            let left = was.join(&self.glass).and(was.leave(out));
             self.old.push((was, Instant::now() + out));
             entered.and(left)?;
         } else if !sized && !other && dirty & views::topics(what) == views::topic::ICONS && *what == What::Start && !cx.st.came(&self.page.missed) {
@@ -2032,6 +2197,11 @@ impl Surface {
         std::mem::replace(&mut self.page, next).remove(&self.glass);
         Ok(())
     }
+    /// Whether it can be pulled taller at a point of the page: by its lower edge or by the upper one, and how much taller it
+    /// gets with every step down. In the middle of the screen both edges move.
+    pub fn pull(&self, x: f32, y: f32) -> Option<(bool, f32)> {
+        pull_at((self.rect.w, self.rect.h), self.glass.anchor().1, (x, y)).filter(|_| self.what == What::Start && self.page.out.pull)
+    }
     /// A point of the overlay as a point of the page, if it is on this glass.
     pub fn local(&self, x: f32, y: f32) -> Option<(f32, f32)> {
         self.rect.contains(x, y).then_some((x - self.rect.x, y - self.rect.y))
@@ -2047,6 +2217,17 @@ impl Surface {
         let a = self.glass.tick(now).ok().flatten();
         let b = self.page.tick(now);
         self.old.iter().map(|o| o.1).chain(a).chain(b).min()
+    }
+}
+
+fn pull_at((w, h): (f32, f32), stays: f32, (x, y): (f32, f32)) -> Option<(bool, f32)> {
+    if !(RIM..w - RIM).contains(&x) {
+        return None;
+    }
+    match () {
+        _ if stays > 0.0 && (0.0..RIM).contains(&y) => Some((false, -1.0 / stays)),
+        _ if stays < 1.0 && (h - RIM..h).contains(&y) => Some((true, 1.0 / (1.0 - stays))),
+        _ => None,
     }
 }
 
@@ -2069,6 +2250,14 @@ mod tests {
         assert!(!hover_neighbors(a, c));
         assert!(!hover_neighbors(a, b.offset(0.0, 2.0)));
         assert!(!hover_neighbors(a, rect(b.x, b.y, a.w + 2.0, b.h)));
+    }
+    #[test]
+    fn start_is_pulled_by_the_edges_that_can_move() {
+        let at = |stays, y| pull_at((640.0, 700.0), stays, (320.0, y));
+        assert_eq!((at(1.0, 3.0), at(1.0, 698.0), at(1.0, 30.0)), (Some((false, -1.0)), None, None), "above the bar");
+        assert_eq!((at(0.0, 3.0), at(0.0, 698.0)), (None, Some((true, 1.0))), "below a bar at the top");
+        assert_eq!((at(0.5, 3.0), at(0.5, 698.0)), (Some((false, -2.0)), Some((true, 2.0))), "in the middle");
+        assert_eq!(pull_at((640.0, 700.0), 1.0, (4.0, 3.0)), None, "a corner is no edge");
     }
     #[test]
     fn strips_meet_without_sharing_a_pixel() {

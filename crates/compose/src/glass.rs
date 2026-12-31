@@ -294,6 +294,21 @@ impl Glass {
         v.StartAnimation(h!("Offset"), &x)
     }
 
+    /// The same, but it goes with the upper edge while the glass becomes taller.
+    pub fn hang(&self, v: &ContainerVisual, w: f32, h: f32) -> Result<()> {
+        v.SetSize(Vector2 { X: w, Y: h })?;
+        let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(g.px - {w} * g.ax, g.py - g.h * g.ay, 0)")))?;
+        x.SetReferenceParameter(h!("g"), &self.props)?;
+        v.StartAnimation(h!("Offset"), &x)
+    }
+    /// How far the glass still is from being `h` high: for what lies on content like that and goes with the lower edge
+    /// (`way` 1), and for a clip that ends above it (-1).
+    pub fn lag(&self, o: &impl Interface, name: &HSTRING, h: f32, way: i32) -> Result<()> {
+        let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("(g.h - {h}) * {way}")))?;
+        x.SetReferenceParameter(h!("g"), &self.props)?;
+        o.cast::<CompositionObject>()?.StartAnimation(name, &x)
+    }
+
     fn numbers(&self, s: Shape) -> [f32; 5] {
         let (ax, ay) = self.anchor.get();
         [s.rect.x + s.rect.w * ax, s.rect.y + s.rect.h * ay, s.rect.w, s.rect.h, s.radius]

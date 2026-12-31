@@ -51,6 +51,8 @@ pub enum Grab {
     Scroll(Slot, f32),
     /// An app being moved along the bar, by its picture.
     App(String, isize),
+    /// Start by its edge: how much taller it gets with every step down, where the pointer was, and how many rows it had.
+    Pull(f32, f32, usize),
     /// A tile of Start, and its picture once it moves.
     Start {
         win: isize,
@@ -281,6 +283,14 @@ impl App {
                 let (slot, d) = (*slot, *d);
                 self.scroll_to(n, slot, y - d);
             }
+            Grab::Pull(by, from, rows) => {
+                let ctx = self.screens[n].ctx;
+                let rows = crate::views::start::pulled(*rows, by * (y - from)).min(crate::views::start::most_rows(&self.st, ctx));
+                // A lower screen may not have room for as many as were asked for. That is no new wish.
+                if rows != crate::views::start::shown_rows(&self.st, ctx) && self.panel() == Some(&What::Start) {
+                    self.set_start_rows(rows);
+                }
+            }
             Grab::App(..) => self.drag_app(n, at),
             Grab::Start { .. } => self.drag_pin(n, x, y),
             Grab::Rim(i, px, py) => {
@@ -409,6 +419,17 @@ impl App {
                 }
             }
             self.edge = edge;
+        }
+        let pull = hit.zip(at).and_then(|((w, s, _), (x, y))| Some((w, s, self.screens[n].pull(s, x, y)?.0)));
+        if pull != self.pull {
+            let (old, new) = (self.pull.map(|p| (p.0, p.1, None)), pull.map(|p| (p.0, p.1, Some(p.2))));
+            for (w, slot, lower) in old.into_iter().chain(new) {
+                if let Some(k) = self.index(w) {
+                    let _ = self.screens[k].with(&self.st, self.motion, slot, |cx, s| s.page.grip(cx, lower));
+                }
+            }
+            self.pull = pull;
+            win::pull_cursor(pull.is_some());
         }
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         self.point_at_tray(n, hit, at);
@@ -724,6 +745,12 @@ impl App {
             self.grab = Grab::Scroll(slot, d);
             return self.scroll_to(n, slot, y - d);
         }
+        if let Some((_, by)) = self.screens[n].pull(slot, x, y).filter(|_| button == Button::Left) {
+            self.hide_tip();
+            win::capture(Some(h));
+            self.grab = Grab::Pull(by, y, crate::views::start::shown_rows(&self.st, self.screens[n].ctx));
+            return;
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             if slot == Slot::Sheet && button == Button::Left && matches!(self.screens[n].surface(Slot::Sheet).map(|s| &s.what), Some(What::Settings(_))) {
                 self.resume_tray_input(h);
@@ -896,6 +923,8 @@ impl App {
             }
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
+            // The pointer may have gone further than the edge could. It is not leaving.
+            Grab::Pull(..) => self.leaving = Default::default(),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -936,7 +965,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Tray => self.drop_tray(true),
-            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
+            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Pull(..) | Grab::Rim(..) | Grab::Beside => {}
         }
     }
 
@@ -1009,7 +1038,30 @@ impl App {
         }
     }
 
+    /// Which way the pins go on while one is held at their end, if there are more.
+    fn nudges(&self) -> Option<(usize, Slot, f32)> {
+        let Grab::Start { win, slot, .. } = &self.grab else { return None };
+        let n = self.index(*win)?;
+        let (_, y) = self.screens[n].desktop_point(self.last.0, self.last.1);
+        let s = self.screens[n].surface(*slot)?;
+        Some((n, *slot, s.page.nudges(y - s.rect.y)?))
+    }
+    pub fn scroll_pins(&mut self) {
+        let Some((n, slot, way)) = self.nudges() else { return };
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+            let what = s.what.clone();
+            s.page.nudge(cx, &what, way)
+        });
+        let (x, y) = self.screens[n].desktop_point(self.last.0, self.last.1);
+        self.drag_pin(n, x, y);
+    }
+
     fn drag_pin(&mut self, n: usize, x: f32, y: f32) {
+        if self.nudges().is_none() {
+            self.cancel(Tick::Nudge);
+        } else if !self.waiting(Tick::Nudge) {
+            self.after(Tick::Nudge, 160);
+        }
         let Grab::Start { win, slot, icon } = &self.grab else { return };
         let screen = &self.screens[n];
         if screen.input != *win {
