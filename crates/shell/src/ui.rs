@@ -261,6 +261,8 @@ pub struct Out {
     pub spots: Vec<Spot>,
     /// Full cells, including the spaces between shortcuts and the end of the last row.
     pub pin_cells: Vec<Rect>,
+    /// The line above the scrolled part, which `views::head` paints. It comes and goes with that.
+    pub head: Option<Rect>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
     /// The same for the list of the day.
@@ -294,7 +296,7 @@ impl Out {
         self.sprites.iter_mut().for_each(|s| flip(&mut s.r));
         self.thumbs.iter_mut().for_each(|t| flip(&mut t.1));
         self.edits.iter_mut().for_each(|e| flip(&mut e.1));
-        self.pin_cells.iter_mut().chain(&mut self.leaves).chain(&mut self.caret).chain(&mut self.centre).for_each(flip);
+        self.pin_cells.iter_mut().chain(&mut self.head).chain(&mut self.leaves).chain(&mut self.caret).chain(&mut self.centre).for_each(flip);
         self.body.iter_mut().chain(&mut self.day).chain(&mut self.ring).for_each(|b| flip(&mut b.0));
         self.wave.iter_mut().for_each(|w| flip(&mut w.0));
         if let Some(l) = &mut self.leaf {

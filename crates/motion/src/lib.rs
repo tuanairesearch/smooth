@@ -181,7 +181,12 @@ impl Motion {
     }
     /// A list turned by a wheel. The next notch often comes while it is still on its way, and it goes on without a stop.
     pub fn scroll(&self) -> Option<Spring> {
-        self.spring(18.0, 1.0)
+        self.spring(30.0, 1.0)
+    }
+    /// A list that follows two fingers or the pointer. They are read less often than the screen is drawn, and this fills in
+    /// what is between, too short to be felt.
+    pub fn trail(&self) -> Option<Spring> {
+        self.spring(65.0, 1.0)
     }
     /// Selection rings, dragged things finding their place, icon magnification.
     pub fn follow(&self) -> Option<Spring> {

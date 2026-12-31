@@ -49,6 +49,10 @@ fn tile(k: f32) -> f32 {
 const WHOLE: f32 = 48e6;
 /// How long a list goes on after a finger has pushed it, in seconds: by then it has lost two thirds of its speed.
 const PUSHED: f32 = 0.3;
+/// How far a list comes from when it takes the place of another from the side, as a part of its width.
+const ASIDE: f32 = 0.3;
+/// How far a notch of the wheel goes in Start, whose rows are higher than others.
+const NOTCH: f32 = 1.5;
 /// How wide the edge is that a list can be dragged by.
 const GRIP: f32 = 8.0;
 
@@ -157,7 +161,9 @@ impl Fold {
 
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
 struct Body {
-    clip: ContainerVisual,
+    /// The line above it and the window onto the rest, which `scroller` moves behind.
+    whole: ContainerVisual,
+    head: Option<Layer>,
     scroller: ContainerVisual,
     /// With the pictures that were not there yet when they were painted.
     strips: BTreeMap<i32, (Layer, HashSet<String>)>,
@@ -203,8 +209,9 @@ impl Body {
         let c = &cx.gfx.compositor;
         let k = cx.scale;
         let a = px(area, k);
-        let clip = c.CreateContainerVisual()?;
-        clip.SetOffset(Vector3 { X: a.x, Y: a.y, Z: 0.0 })?;
+        let (whole, clip) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
+        whole.SetOffset(Vector3 { X: a.x, Y: a.y, Z: 0.0 })?;
+        whole.Children()?.InsertAtTop(&clip)?;
         clip.SetSize(Vector2 { X: a.w, Y: a.h })?;
         clip.SetClip(&c.CreateInsetClip()?)?;
         let scroller = c.CreateContainerVisual()?;
@@ -215,9 +222,10 @@ impl Body {
         thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.st.pal.faint))?)?;
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
-        host.Children()?.InsertAtTop(&clip)?;
+        host.Children()?.InsertAtTop(&whole)?;
         Ok(Body {
-            clip,
+            whole,
+            head: None,
             scroller,
             strips: BTreeMap::new(),
             stamp: None,
@@ -372,8 +380,44 @@ impl Body {
     /// Come up into its place.
     fn rise(&self, cx: &Cx, after: Duration) -> Result<()> {
         let (y, on) = (px(self.area, cx.scale).y, cx.motion.panel());
-        fade(&self.clip, Some(0.0), 1.0, cx.motion.content_in(), after)?;
-        go(&self.clip, h!("Offset.Y"), on.map(|_| y + 12.0 * cx.scale), y, on, after)
+        fade(&self.whole, Some(0.0), 1.0, cx.motion.content_in(), after)?;
+        go(&self.whole, h!("Offset.Y"), on.map(|_| y + 12.0 * cx.scale), y, on, after)
+    }
+    /// Come in from that side, see `views::side`.
+    fn come(&self, cx: &Cx, side: f32) -> Result<()> {
+        let on = cx.motion.follow().filter(|_| side != 0.0).map(|s| Spring::new(s.omega, 1.0));
+        let x = px(self.area, cx.scale).x;
+        fade(&self.whole, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+        go(&self.whole, h!("Offset.X"), on.map(|_| x + self.aside(cx, side)), x, on, Duration::ZERO)
+    }
+    /// Leave to the other side. Returns how long it can still be seen.
+    fn part(&self, cx: &Cx, side: f32) -> Result<Duration> {
+        let on = cx.motion.follow().filter(|_| side != 0.0).map(|s| Spring::new(s.omega, 1.0));
+        let time = if on.is_some() { cx.motion.content_in() } else { cx.motion.content_out() };
+        fade(&self.whole, None, 0.0, time, Duration::ZERO)?;
+        if on.is_some() {
+            go(&self.whole, h!("Offset.X"), None, px(self.area, cx.scale).x - self.aside(cx, side), on, Duration::ZERO)?;
+        }
+        Ok(time)
+    }
+    fn aside(&self, cx: &Cx, side: f32) -> f32 {
+        (self.area.w * ASIDE * cx.scale).round() * if self.rtl { -side } else { side }
+    }
+    /// The line above it, which stays where it is while the rest scrolls. `at`: on the page.
+    fn title(&mut self, cx: &Cx, w: &What, at: Rect) -> Result<()> {
+        let l = match self.head.take() {
+            Some(l) => l,
+            None => {
+                let l = cx.gfx.layer()?;
+                let (a, r) = (px(self.area, cx.scale), px(at, cx.scale));
+                l.visual.SetOffset(Vector3 { X: r.x - a.x, Y: r.y - a.y, Z: 0.0 })?;
+                self.whole.Children()?.InsertAtTop(&l.visual)?;
+                l
+            }
+        };
+        l.paint(at.w, at.h, cx.scale, |p| views::head(&Ui::new(p, cx.st, cx.ctx), w))?;
+        self.head = Some(l);
+        Ok(())
     }
     /// Keep in the middle what belongs there. A list that has only just come begins with it.
     fn middle(&mut self, cx: &Cx, w: &What) -> Result<()> {
@@ -508,7 +552,7 @@ impl Body {
         self.way = spring.map(|s| (Instant::now(), at, speed, s));
         (self.scroll, self.pushed) = (to, false);
         self.paint(cx, w, false)?;
-        glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
+        go(&self.scroller, h!("Offset.Y"), None, -(to * cx.scale).round(), spring, Duration::ZERO)?;
         self.mark(cx.scale, spring)?;
         self.glimpse(cx)
     }
@@ -1020,8 +1064,8 @@ impl Page {
     fn lay(&mut self, cx: &Cx, w: &What, was: Option<Body>, room: Option<(Rect, f32)>, day: Option<Date>, swap: bool) -> Result<Option<Body>> {
         let Some((area, total)) = room else {
             match was {
-                Some(b) if swap || b.day.is_some() => self.retire(cx, b)?,
-                Some(b) => self.drop_part(&b.clip),
+                Some(b) if swap || b.day.is_some() => self.retire(cx, b, 0.0)?,
+                Some(b) => self.drop_part(&b.whole),
                 None => {}
             }
             return Ok(None);
@@ -1032,9 +1076,10 @@ impl Page {
                 let mut b = Body::new(cx, &self.root, area, total, day)?;
                 if swap {
                     b.scroll = 0.0;
-                    fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                    let side = views::side(cx.st, w);
+                    b.come(cx, side)?;
                     if let Some(old) = was {
-                        self.retire(cx, old)?;
+                        self.retire(cx, old, side)?;
                     }
                 } else if let Some(mut old) = was {
                     // What moves there goes on, although the list has become shorter.
@@ -1045,9 +1090,9 @@ impl Page {
                     }
                     b.scroll = if old.day == day { old.scroll.clamp(0.0, b.limit()) } else { 0.0 };
                     if old.day == day {
-                        self.drop_part(&old.clip);
+                        self.drop_part(&old.whole);
                     } else {
-                        self.retire(cx, old)?;
+                        self.retire(cx, old, 0.0)?;
                     }
                     glide(&b.scroller, 0.0, -(b.scroll * cx.scale).round(), None)?;
                 }
@@ -1058,8 +1103,11 @@ impl Page {
         };
         // A bubble has come or gone, somebody writes, the list of apps was read again: mostly nothing here is different.
         let stamp = views::stamp(cx.st, w);
-        let same = stamp.is_some() && b.stamp == stamp && !b.strips.is_empty() && b.strips.values().all(|s| !s.0.stale());
+        let same = stamp.is_some() && b.stamp == stamp && !b.strips.is_empty() && b.strips.values().map(|s| &s.0).chain(&b.head).all(|l| !l.stale());
         b.stamp = stamp;
+        if let Some(at) = self.out.head.filter(|_| day.is_none() && !same) {
+            b.title(cx, w, at)?;
+        }
         if same {
             b.fill_in(cx, w)?;
         }
@@ -1068,11 +1116,10 @@ impl Page {
         Ok(Some(b))
     }
 
-    /// The list that was there fades out under the new one, then goes.
-    fn retire(&mut self, cx: &Cx, old: Body) -> Result<()> {
-        let out = cx.motion.content_out();
-        fade(&old.clip, None, 0.0, out, Duration::ZERO)?;
-        self.gone.push((self.root.clone(), old.clip.cast()?, Instant::now() + out));
+    /// The list that was there fades out under the new one, then goes. `side`: where that comes from.
+    fn retire(&mut self, cx: &Cx, old: Body, side: f32) -> Result<()> {
+        let out = old.part(cx, side)?;
+        self.gone.push((self.root.clone(), old.whole.cast()?, Instant::now() + out));
         Ok(())
     }
 
@@ -1775,10 +1822,13 @@ impl Page {
     /// Returns whether there was anything to scroll. The list of the day scrolls when the pointer is on it,
     /// the other one from anywhere on the page.
     pub fn scroll(&mut self, cx: &Cx, w: &What, at: Option<(f32, f32)>, turn: crate::win::Wheel) -> Result<bool> {
-        // A touchpad brings its own momentum. With a spring on top the list would trail behind the fingers.
-        let spring = cx.motion.scroll().filter(|_| !turn.fine);
+        // A touchpad brings its own momentum, and with a slower spring the list would trail behind the fingers.
+        let (spring, far) = match *w == What::Start {
+            _ if turn.fine => (cx.motion.trail(), 1.0),
+            start => (cx.motion.scroll(), if start { NOTCH } else { 1.0 }),
+        };
         match self.list(at) {
-            Some(b) => b.go(cx, w, b.scroll + turn.distance(crate::win::wheel_lines(), b.area.h), spring).map(|_| true),
+            Some(b) => b.go(cx, w, b.scroll + turn.distance(crate::win::wheel_lines(), b.area.h) * far, spring).map(|_| true),
             None => Ok(false),
         }
     }
@@ -1813,7 +1863,7 @@ impl Page {
     pub fn drag(&mut self, cx: &Cx, w: &What, top: f32) -> Result<()> {
         let Some(b) = &mut self.body else { return Ok(()) };
         let room = (b.area.h - b.marked().1).max(1.0);
-        b.go(cx, w, (top - b.area.y) / room * b.limit(), None)
+        b.go(cx, w, (top - b.area.y) / room * b.limit(), cx.motion.trail())
     }
 
     /// Let the glass start opening before revealing its contents.

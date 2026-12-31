@@ -14,14 +14,15 @@ const TILE: f32 = 92.0;
 const COLUMN: f32 = 604.0 / 6.0;
 pub const ICON_SIZE: f32 = 40.0;
 pub const FOLDER_RADIUS: f32 = 11.5;
-const HEADER: f32 = 30.0;
+/// The line above the list: what it is, and the way to the other one. It does not scroll.
+const HEADER: f32 = 36.0;
 const FOLDER_COLS: usize = 4;
 pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
 const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
-/// What stands above the recent files and all apps.
+/// What stands above the recent files, below the pins.
 const HEADING: f32 = 34.0;
 const FILE: f32 = 48.0;
 /// All apps as a list: a letter, and an app or a folder.
@@ -29,12 +30,13 @@ const LETTER: f32 = 30.0;
 const APP: f32 = 42.0;
 const AZ: &str = "A–Z";
 
-/// How many apps are next to each other, how many rows of pins there are before one has to scroll, and how many of all apps.
+/// How many apps are next to each other, how many rows of pins there are before one has to scroll, and how many of all apps
+/// where the pins are too few to make room for them.
 fn shape(st: &State) -> (usize, usize, f32) {
     match st.cfg.search.start_size {
-        StartSize::Small => (5, 2, 1.4),
-        StartSize::Normal => (6, 3, 2.4),
-        StartSize::Large => (8, 4, 3.4),
+        StartSize::Small => (5, 3, 3.4),
+        StartSize::Normal => (6, 4, 4.4),
+        StartSize::Large => (8, 5, 5.4),
     }
 }
 /// How many pins are next to each other, in Start itself and in a folder.
@@ -45,10 +47,18 @@ pub fn cols(st: &State, folder: bool) -> usize {
         shape(st).0
     }
 }
-/// The apps listed below the pins.
+/// The apps on the page of all apps.
 fn listed(st: &State) -> Vec<&smooth_platform::apps::App> {
     let s = &st.cfg.search;
     st.apps.iter().filter(|a| s.all_apps && !s.hidden.contains(&a.id)).collect()
+}
+/// Is there something to go back to from all apps?
+pub fn apart(st: &State) -> bool {
+    st.cfg.search.pinned || recent(st) > 0
+}
+/// Is it all apps that can be seen? They have a page of their own beside that of the pins.
+pub fn all(st: &State) -> bool {
+    (st.all_apps || !apart(st)) && !listed(st).is_empty()
 }
 /// The same as a list.
 fn rows(st: &State) -> Vec<Row> {
@@ -64,7 +74,7 @@ fn row_height(r: &Row) -> f32 {
 }
 /// The letters all apps begin with, and how far down each of them is.
 pub fn letters(st: &State) -> Vec<(char, f32)> {
-    let mut y = pins_height(st, usize::MAX) + files_height(st) + HEADING;
+    let mut y = 0.0;
     match st.cfg.search.apps_as {
         AppsAs::Grid => applist::letters(listed(st).iter().map(|a| a.name.as_str())).into_iter().map(|(l, i)| (l, y + (i / cols(st, false)) as f32 * TILE)).collect(),
         AppsAs::List => {
@@ -83,32 +93,35 @@ fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
 }
 
-/// Of the pins with their heading, up to that many rows of them.
-fn pins_height(st: &State, most: usize) -> f32 {
-    if !st.cfg.search.pinned {
-        return 0.0;
+/// The pins, up to that many rows of them, and the recent files.
+fn first_height(st: &State, most: usize) -> f32 {
+    let mut h = 0.0;
+    if st.cfg.search.pinned {
+        let count = st.cfg.bar.start_pins.as_ref().map_or_else(|| st.pins().len(), |p| p.0.len());
+        h += count.div_ceil(cols(st, false)).clamp(1, most) as f32 * TILE;
     }
-    let count = st.cfg.bar.start_pins.as_ref().map_or_else(|| st.pins().len(), |p| p.0.len());
-    HEADER + count.div_ceil(cols(st, false)).clamp(1, most) as f32 * TILE
-}
-fn files_height(st: &State) -> f32 {
     match recent(st) {
-        0 => 0.0,
-        n => HEADING + n.div_ceil(2) as f32 * FILE,
+        0 => h,
+        // Without pins they stand right below the first line.
+        n => h + if st.cfg.search.pinned { HEADING } else { 0.0 } + n.div_ceil(2) as f32 * FILE,
     }
 }
 fn list_height(st: &State) -> f32 {
-    let apps = match st.cfg.search.apps_as {
-        _ if listed(st).is_empty() => 0.0,
-        AppsAs::Grid => HEADING + listed(st).len().div_ceil(cols(st, false)) as f32 * TILE,
-        AppsAs::List => HEADING + rows(st).iter().map(row_height).sum::<f32>(),
-    };
-    pins_height(st, usize::MAX) + files_height(st) + apps
+    match st.cfg.search.apps_as {
+        _ if !all(st) => first_height(st, usize::MAX),
+        AppsAs::Grid => listed(st).len().div_ceil(cols(st, false)) as f32 * TILE,
+        AppsAs::List => rows(st).iter().map(row_height).sum::<f32>(),
+    }
 }
-/// The first rows of pins, the recent files, and enough of all apps to see that there is more below.
-fn shown_height(st: &State) -> f32 {
+/// How much of it can be seen. Both pages are the same size, as long as that leaves room for some apps.
+fn shown_height(st: &State, all: bool) -> f32 {
     let (_, pins, apps) = shape(st);
-    pins_height(st, pins) + files_height(st) + if listed(st).is_empty() { 0.0 } else { HEADING + apps * TILE }
+    let first = first_height(st, pins);
+    if all && first < 0.75 * apps * TILE {
+        (apps * TILE).min(list_height(st)).max(first)
+    } else {
+        first
+    }
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -118,18 +131,19 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
         return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
     }
-    rest(st, ctx)
+    rest(st, ctx, all(st))
 }
 /// While nothing is looked for.
-fn rest(st: &State, ctx: Ctx) -> (f32, f32) {
+fn rest(st: &State, ctx: Ctx, all: bool) -> (f32, f32) {
     let w = 2.0 * PAD + shape(st).0 as f32 * COLUMN;
     // In the middle of the screen it leaves the bar alone.
     let room = ctx.h - if st.cfg.search.start_at == StartAt::Middle { (2.0 * crate::layout::strip(st)).max(120.0) } else { 24.0 };
-    (w.min(ctx.w - 24.0), (PAD + 48.0 + 12.0 + shown_height(st) + 10.0 + 40.0 + PAD).min(room))
+    (w.min(ctx.w - 24.0), (PAD + 48.0 + 6.0 + HEADER + shown_height(st, all) + 10.0 + 40.0 + PAD).min(room))
 }
-/// Where it is in the middle of the screen. The field stays where it is when typing turns Start into search.
+/// Where it is in the middle of the screen. The field stays where it is when typing turns Start into search, and from one page
+/// to the other.
 pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
-    let (m, top) = (crate::layout::middle(ctx, s), crate::layout::middle(ctx, rest(st, ctx)).y);
+    let (m, top) = (crate::layout::middle(ctx, s), crate::layout::middle(ctx, rest(st, ctx, !apart(st) && all(st))).y);
     rect(m.x, top.min(ctx.h - s.1 - 12.0).max(12.0), s.0, s.1)
 }
 
@@ -137,13 +151,20 @@ pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     ui.field(a.cut_top(48.0), Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
-    a.cut_top(12.0);
     if searching(st) {
+        a.cut_top(12.0);
         return results(ui, a);
     }
+    a.cut_top(6.0);
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
-    ui.out.body = Some((a, list_height(st)));
+    // Painted apart, as it leaves with its list.
+    let head = a.cut_top(HEADER);
+    for b in top(ui, head) {
+        let s = ui.spot(b.r, b.name, 10.0, b.act);
+        s.tip = b.tip.then(|| b.name.into());
+    }
+    (ui.out.head, ui.out.body) = (Some(head), Some((a, list_height(st))));
 
     // From the right. The first one behind a menu, so that no single click turns the computer off.
     let mut buttons =
@@ -173,12 +194,67 @@ pub fn draw(ui: &mut Ui) {
         ui.icon_button(b.center(36.0, 36.0), gl, l, act).tip = Some(l.into());
     }
 }
+/// A button at the end of the line above the list.
+struct Button {
+    r: Rect,
+    /// What it says, and what it is called.
+    text: &'static str,
+    name: &'static str,
+    tip: bool,
+    /// An arrow in front of the words, or behind them.
+    arrow: Option<(char, bool)>,
+    act: Act,
+}
+fn top(ui: &Ui, mut r: Rect) -> Vec<Button> {
+    let st = ui.st;
+    let mut out = vec![];
+    let mut add = |text, name, arrow: Option<(char, bool)>, act| {
+        let w = (ui.p.measure(text, 12.0, 600) + 20.0 + if arrow.is_some() { 14.0 } else { 0.0 }).ceil();
+        let at = r.cut_right(w).center(w, 26.0);
+        r.cut_right(6.0);
+        out.push(Button { r: at, text, name, tip: text != name, arrow, act });
+    };
+    if !all(st) {
+        if !listed(st).is_empty() {
+            add(tr("All apps"), tr("All apps"), Some((g::RIGHT, false)), Act::AllApps(true));
+        }
+        return out;
+    }
+    if apart(st) {
+        add(tr("Back"), tr("Back"), Some((g::LEFT, true)), Act::AllApps(false));
+    }
+    add(AZ, tr("Go to a letter"), None, Act::Open(What::Menu(Menu::Letters)));
+    out
+}
+/// The line above the list, by itself.
+pub fn head(ui: &Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let r = ui.p.area();
+    let title = if all(st) {
+        tr("All apps")
+    } else if st.cfg.search.pinned {
+        tr("Pinned")
+    } else {
+        tr("Recent")
+    };
+    ui.text(title, r.inset(6.0, 0.0), 13.0, 600, c.dim);
+    for b in top(ui, r) {
+        ui.plate(b.r, 10.0, c.track);
+        let mut a = b.r.inset(10.0, 0.0);
+        if let Some((glyph, first)) = b.arrow {
+            let at = if first { a.cut_left(14.0) } else { a.cut_right(14.0) };
+            ui.p.icon(glyph, if first { at.offset(-3.0, 0.5) } else { at.offset(3.0, 0.5) }, 8.5, c.dim);
+        }
+        ui.center(b.text, a, 12.0, 600, c.text);
+    }
+}
 /// See `views::stamp`.
 pub fn stamp(st: &State) -> u64 {
     let mut h = DefaultHasher::new();
     let pins = st.start_pins();
     let drag = st.pin_drag.as_ref().filter(|d| d.folder.is_none());
     let gap = drag.map(|d| (d.lands(), (d.target == Target::Insert).then_some(d.gap)));
+    all(st).hash(&mut h);
     format!("{:?} {:?} {:?} {:?} {gap:?} {}", st.cfg.search, pins, st.cfg.bar.icons, st.open_folders, st.rtl).hash(&mut h);
     pins.tiles(None).into_iter().flatten().for_each(|t| {
         if let Tile::App(id) = t {
@@ -408,12 +484,16 @@ fn grid(ui: &mut Ui, a: &mut Rect, folder: Option<u32>) {
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
+    if all(st) {
+        return apps(ui, a);
+    }
     if st.cfg.search.pinned {
-        ui.text(tr("Pinned"), a.cut_top(HEADER).inset(6.0, 0.0), 13.0, 600, c.dim);
         grid(ui, &mut a, None);
     }
     if recent(st) > 0 {
-        ui.text(tr("Recent"), a.cut_top(HEADING).inset(6.0, 0.0), 13.0, 600, c.dim);
+        if st.cfg.search.pinned {
+            ui.text(tr("Recent"), a.cut_top(HEADING).inset(6.0, 0.0), 13.0, 600, c.dim);
+        }
         for row in st.recent[..recent(st)].chunks(2) {
             for ((name, path), mut r) in row.iter().zip(a.cut_top(FILE).columns(2, 6.0)) {
                 r = r.inset(2.0, 2.0);
@@ -425,16 +505,10 @@ pub fn body(ui: &mut Ui) {
             }
         }
     }
-    // The list takes a moment after the start.
-    if listed(st).is_empty() {
-        return;
-    }
-    let mut top = a.cut_top(HEADING).inset(6.0, 0.0);
-    let w = ui.p.measure(AZ, 12.0, 600) + 20.0;
-    let az = top.cut_right(w).center(w, 24.0);
-    ui.spot(az, tr("Go to a letter"), 9.0, Act::Open(What::Menu(Menu::Letters))).tip = Some(tr("Go to a letter").into());
-    ui.center(AZ, az, 12.0, 600, c.dim);
-    ui.text(tr("All apps"), top, 13.0, 600, c.dim);
+}
+
+fn apps(ui: &mut Ui, mut a: Rect) {
+    let st = ui.st;
     if st.cfg.search.apps_as == AppsAs::List {
         return list(ui, a);
     }
@@ -586,17 +660,40 @@ mod tests {
     fn a_letter_leads_to_where_its_apps_are() {
         let mut st = state(Config::default());
         st.apps = ["Alpha", "Beta", "Bravo", "Calc", "Delta", "Echo", "Fax", "Golf"].map(|n| smooth_platform::apps::App { id: n.into(), name: n.into(), ..Default::default() }).into();
-        let top = pins_height(&st, usize::MAX) + HEADING;
-        assert_eq!(letters(&st).iter().find(|l| l.0 == 'G'), Some(&('G', top + TILE)));
+        st.all_apps = true;
+        assert_eq!(letters(&st).iter().find(|l| l.0 == 'G'), Some(&('G', TILE)));
         st.cfg.search.apps_as = AppsAs::List;
-        assert_eq!(letters(&st)[1], ('B', top + LETTER + APP));
-        assert_eq!(list_height(&st), top + 7.0 * LETTER + 8.0 * APP);
+        assert_eq!(letters(&st)[1], ('B', LETTER + APP));
+        assert_eq!(list_height(&st), 7.0 * LETTER + 8.0 * APP);
         st.cfg.search.hidden = vec!["Alpha".into()];
-        assert_eq!(letters(&st)[0], ('B', top));
+        assert_eq!(letters(&st)[0], ('B', 0.0));
         (st.cfg.search.pinned, st.cfg.search.all_apps) = (false, false);
         assert_eq!(list_height(&st), 0.0);
     }
 
+    #[test]
+    fn all_apps_have_a_page_of_their_own() {
+        let mut st = state(Config::default());
+        let app = |i: usize| smooth_platform::apps::App { id: format!("app{i}"), name: format!("App {i}"), ..Default::default() };
+        st.apps = (0..60).map(app).collect::<Vec<_>>().into();
+        st.taskbar_pins = (0..20).map(|i| format!("app{i}")).collect();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let (pins, short) = (size(&st, ctx), list_height(&st));
+        assert!(!all(&st) && apart(&st));
+        st.all_apps = true;
+        assert!(all(&st) && list_height(&st) == 10.0 * TILE && list_height(&st) > short);
+        assert_eq!(size(&st, ctx), pins, "only the list changes, not the panel");
+        // With hardly any pins there would be no room for the apps.
+        st.taskbar_pins.truncate(1);
+        assert!(size(&st, ctx).1 > pins.1 - TILE);
+        st.all_apps = false;
+        assert!(size(&st, ctx).1 < pins.1 - TILE);
+        // Without a page of pins there is nothing to go back to, and without apps nothing to go to.
+        (st.cfg.search.pinned, st.cfg.search.recent) = (false, false);
+        assert!(all(&st) && !apart(&st));
+        (st.cfg.search.pinned, st.cfg.search.all_apps, st.all_apps) = (true, false, true);
+        assert!(!all(&st));
+    }
     #[test]
     fn each_app_has_its_quarter_of_the_folder() {
         let r = rect(31.5, 72.0, ICON_SIZE, ICON_SIZE);

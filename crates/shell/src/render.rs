@@ -244,6 +244,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-all" => {
+            st.all_apps = true;
+            What::Start
+        }
         "start-small" => {
             st.cfg.search.start_size = StartSize::Small;
             What::Start
@@ -256,6 +260,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "start-list" => {
             (st.cfg.search.apps_as, st.cfg.search.folders, st.cfg.search.recent) = (AppsAs::List, true, false);
+            st.all_apps = true;
             for i in [2, 3, 4] {
                 st.apps[i].folder = "Accessories".into();
             }
@@ -765,6 +770,9 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                         views::draw(&mut ui, &what);
                         out = ui.done();
                     });
+                    if let Some(h) = out.head {
+                        p.inner(h, |p| views::head(&Ui::new(p, &st, ctx), &what));
+                    }
                     if let Some((a, h)) = out.body {
                         p.clip(a);
                         p.inner(rect(a.x, a.y, a.w, h), |p| views::body(&mut Ui::new(p, &st, ctx), &what));
@@ -872,6 +880,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f3
         }
         for (_, r) in &out.thumbs {
             p.fill_gradient(*r, 9.0, &[(0.0, rgb(0x2b3350)), (1.0, rgb(0x10131f))], false);
+        }
+        if let Some(h) = out.head {
+            p.inner(h, |p| views::head(&Ui::new(p, st, ctx), w));
         }
         if let Some((r, h)) = out.body {
             p.clip(r);

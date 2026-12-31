@@ -266,6 +266,8 @@ pub enum Act {
     Group(String, Tile),
     /// Take over what is pinned in the Start menu of Windows.
     TakePins,
+    /// To the page of all apps in Start, or back to that of the pins.
+    AllApps(bool),
     /// Open or close a folder in the list of all apps.
     AppFolder(String),
     /// Go to a letter in all apps.
@@ -806,6 +808,8 @@ pub struct State {
     pub field: Option<Field>,
     pub results: Vec<Hit>,
     pub start_folder: Option<u32>,
+    /// Start shows all apps instead of the pins.
+    pub all_apps: bool,
     /// The folders that are open in the list of all apps.
     pub open_folders: std::collections::BTreeSet<String>,
     pub pin_drag: Option<smooth_core::start::Drag>,
@@ -1010,6 +1014,7 @@ impl State {
             field: None,
             results: vec![],
             start_folder: None,
+            all_apps: false,
             open_folders: Default::default(),
             pin_drag: None,
             clips: vec![],

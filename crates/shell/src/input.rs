@@ -395,7 +395,11 @@ impl App {
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
-        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.modal_allows(*s)).map(|(s, p)| (win, s, p));
+        let mut hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.modal_allows(*s)).map(|(s, p)| (win, s, p));
+        // While the wheel turns, a light that hops from one row to the next only flickers.
+        if let (Some((_, _, place)), true) = (&mut hit, self.waiting(Tick::Stopped)) {
+            place.take_if(|p| !matches!(p, Place::Chrome(_)));
+        }
         self.pointer = at.map(|(x, y)| (win, x, y));
         let edge = hit.zip(at).filter(|((_, s, _), (x, y))| self.screens[n].edge(*s, *x, *y).is_some()).map(|(h, _)| (h.0, h.1));
         if edge != self.edge {
@@ -466,6 +470,16 @@ impl App {
             Peek::Gap => {}
             Peek::Keep => self.cancel(Tick::Peek),
         }
+    }
+
+    /// A list has moved below the pointer.
+    pub fn point_again(&mut self) {
+        if matches!(self.grab, Grab::Start { .. }) {
+            return;
+        }
+        let Some((n, x, y)) = self.pointer.and_then(|(win, x, y)| Some((self.index(win)?, x, y))) else { return };
+        self.point(n, Some((x, y)));
+        self.point_clip();
     }
 
     fn may_peek(&self) -> bool {
@@ -1202,12 +1216,18 @@ impl App {
             }
             return;
         }
-        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
+        let moved = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let (what, at) = (s.what.clone(), s.local(x, y));
             s.page.scroll(cx, &what, at, turn)
         });
+        let moved = matches!(moved, Some(Ok(true)));
+        if moved {
+            self.later(Tick::Stopped, 140);
+        }
         self.rests();
-        self.hover = None;
+        if !moved {
+            self.hover = None;
+        }
         if matches!(self.grab, Grab::Start { .. }) {
             self.drag_pin(n, x, y);
         } else {
@@ -1487,6 +1507,7 @@ impl App {
                 }
                 return self.show_folder(None);
             }
+            VK_ESCAPE if self.panel() == Some(&What::Start) && !searching && self.st.all_apps && crate::views::start::apart(&self.st) => return self.act(Act::AllApps(false), self.keyboard()),
             VK_ESCAPE if self.st.peek && self.panel() == Some(&What::Clips) => return self.peek(),
             VK_ESCAPE => {
                 match self.st.field {

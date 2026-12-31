@@ -205,7 +205,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Player => ("player".into(), (st.tab == Tab::Lyrics).to_string()),
         What::Clips => (format!("clips{}", st.peek), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
-        What::Start => (format!("start{}", st.draft(Field::Search).trim().is_empty()), String::new()),
+        What::Start => (format!("start{}", st.draft(Field::Search).trim().is_empty()), start::all(st).to_string()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(_) if settings::finding(st) => ("settings".into(), "find".into()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
@@ -294,12 +294,25 @@ pub fn draw(ui: &mut Ui, w: &What) {
 
 pub use bar::{piece, piece_look, singing};
 pub use home::{crowded_out, day, day_row};
-/// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 /// What a scrolled part is painted from, as one number. As long as it stays the same, painting it again would change nothing
 /// but pictures that have come. `None`: nobody knows.
 pub fn stamp(st: &State, w: &What) -> Option<u64> {
     (*w == What::Start).then(|| start::stamp(st))
 }
+/// The side a list comes in from when it takes the place of another: 1 the end of the line, -1 its beginning, 0 none.
+pub fn side(st: &State, w: &What) -> f32 {
+    match w {
+        What::Start if start::apart(st) => [-1.0, 1.0][start::all(st) as usize],
+        _ => 0.0,
+    }
+}
+/// The line above the scrolled part, see `Out::head`.
+pub fn head(ui: &Ui, w: &What) {
+    if *w == What::Start {
+        start::head(ui);
+    }
+}
+/// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home | What::Player => home::body(ui),
@@ -335,6 +348,11 @@ mod tests {
         let start = key(&st, &What::Start, 0);
         st.start_folder = Some(1);
         assert_eq!(change(&start, &key(&st, &What::Start, 0)), Change::InPlace);
+        // From the pins to all apps only the list goes aside, and comes back from the other side.
+        assert_eq!((side(&st, &What::Start), side(&st, &What::Home)), (-1.0, 0.0));
+        st.apps = vec![Default::default()].into();
+        st.all_apps = true;
+        assert_eq!((change(&start, &key(&st, &What::Start, 0)), side(&st, &What::Start)), (Change::Content, 1.0));
         assert_eq!(change(&key(&st, &What::Quick(Quick::Main), 0), &key(&st, &What::Quick(Quick::Wifi), 0)), Change::Page);
         assert_eq!(change(&key(&st, &What::Welcome(0), 0), &key(&st, &What::Welcome(1), 0)), Change::Page);
         assert_eq!(change(&home, &key(&st, &What::Settings(Page::General), 0)), Change::Page);

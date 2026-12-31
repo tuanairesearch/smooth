@@ -214,6 +214,11 @@ impl App {
                 self.set_field(Some(Field::FolderName));
             }
             Act::TakePins => jobs::start_pins(&self.link),
+            Act::AllApps(on) => {
+                self.st.all_apps = on;
+                self.show_focus(None);
+                self.dirty |= topic::VIEW;
+            }
             Act::AppFolder(name) => {
                 if !self.st.open_folders.remove(&name) {
                     self.st.open_folders.insert(name);

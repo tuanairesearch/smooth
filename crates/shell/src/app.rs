@@ -116,6 +116,8 @@ pub enum Tick {
     Banner,
     /// What is being dragged hangs straight again.
     Level,
+    /// The wheel has stopped, and the pointer is over something else now.
+    Stopped,
     /// A list has stopped, so readers of the screen can be told where everything is now.
     Rested,
     /// Icons that blinked may have stopped.
@@ -1060,6 +1062,7 @@ impl App {
             }
             Tick::Level => self.level(),
             Tick::Rested => crate::uia::publish(self),
+            Tick::Stopped => self.point_again(),
             Tick::Windows => {
                 self.windows();
                 self.look_around();
@@ -2993,6 +2996,7 @@ impl App {
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.st.can_hibernate = util::session::can_hibernate();
+                self.st.all_apps = false;
                 self.st.open_folders.clear();
                 self.st.user_picture = util::account_picture();
                 self.set_field(Some(Field::Search));
