@@ -3,6 +3,27 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.1.0
+
+The first version of this fork, based on 0.7.1 of the [original](https://github.com/fursonek/smooth). The code of the changes was written by an AI (Claude).
+
+### New
+
+- The pill can stand at the top of the screen and open downwards. Music and a timer are both in sight, long lines of lyrics get more rows,
+  and the player has a key to repeat.
+- Screenshots and files that were dropped wait on the pill until they are dragged away or deleted.
+- Messages from Zalo show in the pill instead of in its own pop-up, and their number on its icon. They are read on your computer and sent nowhere.
+  It can be switched off in the settings, under Notifications.
+- All apps have a page of their own in Start. It can be pulled taller by its edge, and an app dropped on another makes a folder.
+- Panels close when the pointer goes away, and can be pinned. A small clock can stay in the corner while the bar is hidden.
+- Updates come from this fork. Its versions have a fourth number, which counts the versions here on top of one of the original.
+
+### Fixed
+
+- Looking at another month in the calendar does not change the chosen day.
+- Lyrics do not show their time stamps.
+- Long lists in Start scroll without gaps.
+
 ## 0.7.1
 
 ### Fixed

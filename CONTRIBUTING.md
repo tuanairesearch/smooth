@@ -63,10 +63,13 @@ The command names the texts that were cut.
 
 ## Making a release
 
-1. Write a section `## x.y.z` at the top of [CHANGELOG.md](CHANGELOG.md). It is the text of the release and what people read before they update.
+Versions have four numbers: the three of the original this is based on, and the number of the version here on top of it, from 0. So the
+first one on top of 0.7.1 is 0.7.1.0, then comes 0.7.1.1.
+
+1. Write a section `## x.y.z.n` at the top of [CHANGELOG.md](CHANGELOG.md). It is the text of the release and what people read before they update.
    Use headings, lists and plain sentences; the program shows nothing else.
-2. Set the same version in `Cargo.toml`, and run `cargo check` so that `Cargo.lock` follows.
-3. Commit, then `git tag vx.y.z` and `git push origin main vx.y.z`.
+2. Set the same version in `Cargo.toml`, with a plus before the last number (`x.y.z+n`), because Cargo knows only three, and run `cargo check` so that `Cargo.lock` follows.
+3. Commit, then `git tag vx.y.z.n` and `git push origin main vx.y.z.n`.
 
 [The workflow](.github/workflows/release.yml) compares the three, tests, builds, publishes and tells the Discord server. Every copy of Smooth offers the new version within six hours,
 so try the build before the tag. To take a release back, delete it on GitHub and publish a higher number: nobody goes back to a lower one.

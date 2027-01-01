@@ -35,8 +35,7 @@ Một chương trình thay cho taskbar, Start và Alt+Tab của Windows 11. Bả
 
 ## Dùng thử
 
-Chưa có file chạy sẵn. Cần Windows 11, cài [Rust](https://rustup.rs) và Visual Studio C++ Build Tools, rồi chạy `cargo build --release`.
-File `smooth.exe` nằm trong `target\release`. Mở PowerShell trong thư mục có `smooth.exe`:
+Cần Windows 11. Tải `smooth.exe` ở [trang phát hành](https://github.com/tuanairesearch/smooth/releases/latest), máy dùng chip ARM thì tải `smooth-arm64.exe`. Mở PowerShell trong thư mục có `smooth.exe`:
 
 ```
 .\smooth.exe --try        chạy cạnh taskbar gốc, không đụng gì tới máy
@@ -47,6 +46,11 @@ File `smooth.exe` nằm trong `target\release`. Mở PowerShell trong thư mục
 ```
 
 File không có chữ ký số nên Windows có thể cảnh báo ở lần mở đầu.
+
+Số phiên bản có bốn phần: ba số đầu là bản gốc mà bản này dựa vào, số cuối là thứ tự bản ở đây, tính từ 0. Ví dụ 0.7.1.0 là bản đầu tiên dựa trên 0.7.1.
+Khi có bản mới, Smooth tự báo trên island, và chỉ cài khi bạn bấm.
+
+Muốn tự build thì cài [Rust](https://rustup.rs) và Visual Studio C++ Build Tools, rồi chạy `cargo build --release`. File nằm trong `target\release`.
 
 ## Bật island
 
