@@ -490,16 +490,24 @@ fn main(ui: &mut Ui, mut a: Rect) {
     // Use the tile area so the volume control and the tray stay under the pointer.
     let all = small_height(st);
     let mut area = a.cut_top(all.min((a.h - drives_height(st) - foot_height(st)).max(SMALL.1)));
+    ui.out.drawer = Some((area, st.mixer));
     if st.mixer {
-        ui.text(label, area.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+        ui.out.head = Some(area.cut_top(28.0));
         area.cut_bottom(12.0);
         ui.out.body = Some((area, session_height(st)));
-    } else if area.h < all - 1.0 {
-        // A low screen has no room for all of them at once.
-        area.cut_bottom(8.0);
-        ui.out.body = Some((area, all - 12.0));
     } else {
-        small_tiles(ui, area);
+        // Have their pictures ready, or they would only come once the list is out.
+        for s in st.sound.sessions.iter().filter(|s| !s.exe.is_empty()) {
+            st.app_icon(&s.exe);
+        }
+        if area.h < all - 1.0 {
+            // A low screen has no room for all of them at once.
+            area.cut_bottom(8.0);
+            ui.out.body = Some((area, all - 12.0));
+        } else if all > 0.0 {
+            area.cut_bottom(12.0);
+            ui.out.body = Some((area, area.h));
+        }
     }
     for d in drives(st) {
         drive(ui, a.cut_top(46.0), d);
@@ -536,6 +544,11 @@ fn main(ui: &mut Ui, mut a: Rect) {
         // Next to the battery there is often only room for the name.
         ui.text(if ui.p.measure(&whole, 12.5, 400) <= foot.w { &whole } else { &name }, foot, 12.5, 400, c.dim);
     }
+}
+
+/// What stands above the volume of each app, and comes out with it.
+pub fn head_of_mixer(ui: &Ui) {
+    ui.text(tr("Volume mixer"), ui.p.area().inset(4.0, 0.0), 12.5, 600, ui.c.dim);
 }
 
 /// A click opens it, the button lets go of it.
@@ -944,12 +957,31 @@ mod tests {
         assert_eq!(session_height(&st), 560.0);
     }
     #[test]
+    fn the_volume_of_each_app_comes_out_where_the_tiles_are() {
+        use crate::ui::tests::{screen, state, Easel};
+        let (easel, mut st, ctx) = (Easel::new(), state(), screen(1080.0));
+        st.sound.sessions = vec![smooth_platform::audio::Session { exe: r"C:\Apps\player.exe".into(), volume: 0.5, muted: false, playing: true }];
+        let look = |st: &State| easel.draw(st, ctx, size(st, ctx, Quick::Main), |ui| draw(ui, Quick::Main));
+        let (tiles, was) = (look(&st), crate::views::key(&st, &What::Quick(Quick::Main), 0));
+        assert!(st.wanted.borrow().contains(r"C:\Apps\player.exe"), "its picture is asked for before the list is out");
+        st.mixer = true;
+        let list = look(&st);
+        assert_eq!(crate::views::change(&was, &crate::views::key(&st, &What::Quick(Quick::Main), 0)), crate::views::Change::Content);
+        let ((a, closed), (b, open)) = (tiles.drawer.unwrap(), list.drawer.unwrap());
+        assert!(a == b && !closed && open, "one pushes the other out of the same place");
+        let (head, body) = (list.head.unwrap(), list.body.unwrap().0);
+        assert!(head.y == a.y && body.y == head.bottom() && body.bottom() < a.bottom());
+        assert_eq!(tiles.body.unwrap().0.y, a.y);
+        // What is around it stays where it was, and keeps its number.
+        assert!(tiles.spots.iter().map(|s| s.r).eq(list.spots.iter().map(|s| s.r)));
+    }
+    #[test]
     fn project_opens_the_windows_chooser_and_offers_display_settings() {
         use crate::ui::tests::{screen, state, Easel};
         let mut st = state();
         st.cfg.quick.tiles = vec![Tile::Project];
         let ctx = screen(1080.0);
-        let out = Easel::new().draw(&st, ctx, size(&st, ctx, Quick::Main), |ui| draw(ui, Quick::Main));
+        let out = Easel::new().draw(&st, ctx, size(&st, ctx, Quick::Main), |ui| body(ui, Quick::Main));
         let spot = out.spots.iter().find(|s| s.label == tr("Project")).unwrap();
         assert!(matches!(spot.role, Role::Button));
         assert!(matches!(&spot.act, Act::Url(path) if path == &smooth_platform::util::system("DisplaySwitch.exe")));
@@ -970,8 +1002,14 @@ mod tests {
             assert_eq!(out.spots.iter().map(|s| s.r.bottom()).fold(0.0, f32::max), h - PAD);
             let slider = out.spots.iter().find(|s| matches!(s.act, Act::Slide(Slide::Volume))).unwrap().r;
             let above = out.spots.iter().filter(|s| s.r.bottom() <= slider.y && s.r.w > 100.0).count();
-            let below = out.spots.iter().filter(|s| s.r.y >= slider.bottom() && s.r.h == SMALL.1).count();
             let wide = Tile::ALL[..n].iter().filter(|t| t.wide()).count();
+            assert_eq!(out.body.is_some(), n > wide);
+            let below = out.body.map_or(0, |(area, whole)| {
+                assert!(area.y >= slider.bottom() && area.h == whole, "nothing to scroll");
+                let list = easel.draw(&st, ctx, (area.w, whole), |ui| body(ui, Quick::Main));
+                assert_eq!(list.spots.last().unwrap().r.bottom(), whole);
+                list.spots.len()
+            });
             assert_eq!((above, below), (wide, n - wide));
         }
         // On a low screen they are in a list, and the row below stays in reach.

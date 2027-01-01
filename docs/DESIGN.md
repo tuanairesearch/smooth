@@ -94,6 +94,10 @@ To put a moving value somewhere *at once*, start an animation of a millisecond (
 and is wrong now and then: the compositor skips a value it believes to be there already, and does not know where an animation has left it.
 For the same reason a spring from a value to the same value is not started at all.
 
+In quick settings the volume of each app takes the place of the tiles. The two lists lie in a `Drawer`: one comes out from under the slider and
+pushes the other down, and both are expressions of one number, so a second click turns them around where they are. The list of apps is read, and
+their icons are loaded, as soon as quick settings open. Otherwise it would come out empty and be filled on the way.
+
 If Windows is set to show no animations, or `look.animations` says so, values jump and only short fades remain.
 
 ## Painting
