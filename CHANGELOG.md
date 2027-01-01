@@ -16,13 +16,16 @@ The first version of this fork, based on 0.7.1 of the [original](https://github.
   It can be switched off in the settings, under Notifications.
 - All apps have a page of their own in Start. It can be pulled taller by its edge, and an app dropped on another makes a folder.
 - Panels close when the pointer goes away, and can be pinned. A small clock can stay in the corner while the bar is hidden.
+- The settings come out of the pill when they open, and fly back into it when they close.
+- The list with the volume of each app slides out in quick settings, and can turn back halfway.
 - Updates come from this fork. Its versions have a fourth number, which counts the versions here on top of one of the original.
 
 ### Fixed
 
 - Looking at another month in the calendar does not change the chosen day.
 - Lyrics do not show their time stamps.
-- Long lists in Start scroll without gaps.
+- Long lists scroll without gaps and without a stop at every notch of the wheel. A screen with a dynamic refresh rate goes up to its full
+  rate meanwhile, unless the battery saver is on.
 
 ## 0.7.1
 
