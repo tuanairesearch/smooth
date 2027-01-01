@@ -463,6 +463,12 @@ impl Glass {
         self.fade_until.set(Some(Instant::now() + time));
         fade(&self.root, None, 0.0, time, Duration::ZERO)
     }
+    /// The same, but it stays in sight for most of the time.
+    pub fn fade_out_late(&self, time: Duration) -> Result<()> {
+        self.visible.set(false);
+        self.fade_until.set(Some(Instant::now() + time));
+        fade_late(&self.root, 0.0, time, Duration::ZERO)
+    }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {
         self.fade_until.get().is_some()

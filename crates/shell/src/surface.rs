@@ -2240,6 +2240,14 @@ impl Surface {
         self.glass.move_to(to, motion.retreat())?;
         self.glass.fade_out(self.glass.left(Instant::now()))
     }
+    /// Go into something small, and be seen on the way there.
+    pub fn sink(&self, motion: Motion, to: Shape) -> Result<()> {
+        self.page.join(&self.glass)?;
+        self.page.leave(motion.content_out())?;
+        self.glass.move_to(to, motion.retreat())?;
+        // The last pixels take long, and nobody sees them.
+        self.glass.fade_out_late(self.glass.left(Instant::now()).mul_f32(0.85))
+    }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
         let key = views::key(cx.st, what, cx.ctx.monitor);

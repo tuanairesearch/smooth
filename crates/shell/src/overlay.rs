@@ -134,6 +134,12 @@ pub fn in_the_middle(w: &What) -> bool {
     matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
 }
 
+/// What comes out of the pill sets out as a drop in the middle of it, on the screen.
+fn drop_in(pill: Rect, scale: f32) -> Shape {
+    let d = pill.w.min(pill.h);
+    Shape { rect: px(pill.center(d, d), scale), radius: d / 2.0 * scale }
+}
+
 /// Room around the bar for its shadow, for magnified apps and for the light where the pointer calls it.
 const REACH: f32 = 40.0;
 
@@ -706,7 +712,15 @@ impl Overlay {
             let r = bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)?;
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
         };
-        let source_was = panel.as_ref().and_then(|p| source(&p.what, &self.bar));
+        // The settings come out of the pill and go back into it, or to where it would be. Not once more when all of this is
+        // made anew, and not while something else opens in the pill.
+        let (opens, closes) = (panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_))), self.sheet.as_ref().is_some_and(|s| matches!(s.what, What::Settings(_))));
+        let free = grown.is_none_or(|g| g.0 != Island::Pill) && !self.bar.is_empty() && st.islands_on(self.m.id).any(|i| i == Island::Pill);
+        let pill = (free && (opens || closes)).then(|| places.iter().find(|p| p.0 == Island::Pill).map_or_else(|| self.no_pill(st), |p| p.1));
+        let pill = pill.map(|r| drop_in(r, scale));
+        let source_was = panel.as_ref().and_then(|p| source(&p.what, &self.bar)).or(pill.filter(|_| opens));
+        // What is full screen has no pill beside it.
+        let pill = pill.filter(|_| !self.kept_off && !motion.reduced);
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let size = (self.m.w as f32, self.m.h as f32);
         let first = self.bar.is_empty();
@@ -913,8 +927,9 @@ impl Overlay {
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
-                    note(match s.what {
-                        What::StartFolder(_) => s.fold(motion, folder_icon),
+                    note(match (&s.what, pill) {
+                        (What::StartFolder(_), _) => s.fold(motion, folder_icon),
+                        (What::Settings(_), Some(to)) => s.sink(motion, to),
                         _ => match source(&s.what, &self.bar) {
                             Some(to) => s.fold(motion, Some(to)),
                             None => s.glass.pop_out(motion.popover().mul_f32(0.8)),
@@ -1284,8 +1299,12 @@ impl Overlay {
 
     /// The pill, or its place at the edge while it is not on the bar.
     pub fn anchor(&self, st: &State) -> Rect {
+        self.island(Island::Pill).unwrap_or_else(|| self.no_pill(st))
+    }
+    /// The point at the edge where the pill would be.
+    fn no_pill(&self, st: &State) -> Rect {
         let nothing = Seat { at: layout::alone(st, self.ctx, 0.0), off: st.cfg.bar.distance, ..Default::default() };
-        self.island(Island::Pill).unwrap_or_else(|| st.cfg.edge_of(Island::Pill).place((self.ctx.w, self.ctx.h), nothing))
+        st.cfg.edge_of(Island::Pill).place((self.ctx.w, self.ctx.h), nothing)
     }
 
     /// The pointer is over the apps, there on the screen in units of the interface, or no longer.
@@ -1631,10 +1650,11 @@ impl Overlay {
             soon(s.tick(now));
         }
         soon(self.band.as_ref().and_then(|b| b.tick(now).ok().flatten()));
-        let mut gone = false;
+        let (mut gone, mut busy) = (false, None);
         self.leaving.retain_mut(|(s, c)| {
             let t = s.tick(now);
             soon(t);
+            busy = busy.max(t);
             // A surface on its way out lives until its glass is hidden.
             let keep = s.glass.leaving();
             if !keep {
@@ -1665,6 +1685,8 @@ impl Overlay {
             now < *t
         });
         soon(self.fading_drags.iter().map(|f| f.1).min());
+        // Not before what is on its way out has left.
+        self.hide_at = self.hide_at.map(|t| busy.map_or(t, |b| b.max(t)));
         if self.hide_at.is_some_and(|t| now >= t) {
             self.hide_at = None;
             self.out = true;
@@ -1746,6 +1768,19 @@ mod tests {
         assert_eq!(pixels(icon, 1.25, (-1920, 120)), Some([-1545, 145, -1515, 175]));
         assert_eq!(pixels(icon, 1.5, (0, -1080)), Some([450, -1050, 486, -1014]));
         assert_eq!(pixels(icon, 1.0, (32700, 0)), None, "never at the other end of the desktop");
+    }
+    #[test]
+    fn the_settings_set_out_from_the_middle_of_the_pill() {
+        // At the top of the screen, with a long title in it, and upright beside the others. It lies on whole pixels.
+        for (pill, d) in [(rect(810.0, 8.0, 300.0, 46.0), 46.0), (rect(660.0, 8.0, 600.0, 80.0), 80.0), (rect(8.0, 400.0, 46.0, 120.0), 46.0)] {
+            for k in [1.0, 1.5, 2.0] {
+                let Shape { rect: r, radius } = drop_in(pill, k);
+                let off = [r.cx() - pill.cx() * k, r.cy() - pill.cy() * k, r.w - d * k, r.h - d * k];
+                assert!(off.iter().all(|o| o.abs() <= 1.0) && radius == d / 2.0 * k, "{r:?} in {pill:?} at {k}");
+            }
+        }
+        let nothing = drop_in(rect(960.0, 8.0, 0.0, 0.0), 1.5);
+        assert_eq!((nothing.rect, nothing.radius), (rect(1440.0, 12.0, 0.0, 0.0), 0.0), "without a pill out of the edge");
     }
     #[test]
     fn a_lost_strip_is_asked_for_a_few_times_only() {
