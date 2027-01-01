@@ -179,9 +179,10 @@ impl Motion {
     pub fn retreat(&self) -> Option<Spring> {
         self.spring(19.0, 1.0)
     }
-    /// A list turned by a wheel. The next notch often comes while it is still on its way, and it goes on without a stop.
-    pub fn scroll(&self) -> Option<Spring> {
-        self.spring(30.0, 1.0)
+    /// A list turned by a wheel. The first notch is answered at once. The next ones often come while it is still on its way
+    /// (`rolling`), and a softer spring makes one even movement of them instead of a push for each.
+    pub fn scroll(&self, rolling: bool) -> Option<Spring> {
+        self.spring(if rolling { 22.0 } else { 30.0 }, 1.0)
     }
     /// A list that follows two fingers or the pointer. They are read less often than the screen is drawn, and this fills in
     /// what is between, too short to be felt.
@@ -368,6 +369,31 @@ mod tests {
         a.go(mid, 20.0, Some(Spring::new(19.0, 1.0)));
         let (x2, v2) = a.at(mid);
         assert!((x - x2).abs() < 1e-3 && (v - v2).abs() < 1e-2 && v > 0.0);
+    }
+
+    #[test]
+    fn a_wheel_that_turns_on_moves_a_list_evenly() {
+        const NOTCH: f32 = 138.0;
+        let m = Motion::default();
+        // Twelve notches a second, looked at a thousand times.
+        let speeds = |keeps: bool| {
+            let (mut x, mut v, mut to, mut all) = (0.0, 0.0, 0.0, vec![]);
+            for i in 0..12 {
+                to += NOTCH;
+                let s = m.scroll(i > 0).unwrap();
+                let (from, speed) = (x, if keeps { v } else { 0.0 });
+                for ms in 1..=83 {
+                    (x, v) = s.sample(from, speed, to, ms as f32 / 1000.0);
+                    if i > 6 {
+                        all.push(v);
+                    }
+                }
+            }
+            let (low, high) = all.iter().fold((f32::MAX, 0.0), |(a, b): (f32, f32), v| (a.min(*v), b.max(*v)));
+            low / high
+        };
+        assert!(speeds(true) > 0.6, "{}", speeds(true));
+        assert!(speeds(false) < 0.1, "without the speed it had, it stops at every notch: {}", speeds(false));
     }
 
     #[test]

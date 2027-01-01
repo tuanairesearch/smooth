@@ -1194,7 +1194,17 @@ impl App {
             let what = s.what.clone();
             s.page.drag(cx, &what, y - s.rect.y)
         });
+        self.rolls();
         self.rests();
+    }
+    /// A list moves. A screen that is drawn less often to save power is to show that as smoothly as it can.
+    fn rolls(&mut self) {
+        if self.fast.is_none() && !self.st.saving() {
+            self.fast = smooth_platform::pace::Fast::ask();
+        }
+        if self.fast.is_some() {
+            self.later(Tick::Slow, 1000);
+        }
     }
     /// A list was moved, and nothing else has changed.
     fn rests(&mut self) {
@@ -1274,7 +1284,9 @@ impl App {
         });
         let moved = matches!(moved, Some(Ok(true)));
         if moved {
-            self.later(Tick::Stopped, 140);
+            self.rolls();
+            // By then it is as good as there.
+            self.later(Tick::Stopped, 240);
         }
         self.rests();
         if !moved {
@@ -2290,8 +2302,12 @@ impl App {
             let (what, at) = (s.what.clone(), s.local(x, y));
             s.page.finger(cx, &what, at, does)
         });
+        let moved = matches!(done, Some(Ok(true)));
+        if moved {
+            self.rolls();
+        }
         self.rests();
-        matches!(done, Some(Ok(true)))
+        moved
     }
     /// The keyboard on the screen covers a part of it, or nothing any more.
     fn make_room(&mut self, h: isize, keyboard: Option<(i32, i32, i32, i32)>) {

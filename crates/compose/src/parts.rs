@@ -36,7 +36,8 @@ pub fn glide(v: &impl Interface, x: f32, y: f32, on: Option<Spring>) -> Result<(
     }
 }
 
-/// Let a visual go on up or down as fast as it was pushed, in pixels per second.
+/// Let a visual go on up or down as fast as it was pushed or moves already, in pixels per second. Windows starts a spring from
+/// rest when it is not told how fast, so what is sent on again and again on its way would stop every time.
 pub fn push(v: &impl Interface, y: f32, speed: f32, s: Spring) -> Result<()> {
     let v: CompositionObject = v.cast()?;
     let a = v.Compositor()?.CreateSpringScalarAnimation()?;
