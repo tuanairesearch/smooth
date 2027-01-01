@@ -241,6 +241,11 @@ impl Motion {
     pub fn strolled(&self) -> Duration {
         self.time(340.0)
     }
+    /// A list that is pulled out from under what is above it. It goes far and is watched all the way, so it sets out gently
+    /// and does not swing.
+    pub fn drawer(&self) -> Option<Spring> {
+        self.spring(16.0, 1.0)
+    }
     /// The calendar rolls from one month to the next: some hundred pixels that somebody reads along with.
     pub fn roll(&self) -> Option<Spring> {
         self.spring(13.0, 1.0)

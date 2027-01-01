@@ -210,6 +210,8 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
         What::Settings(_) if settings::finding(st) => ("settings".into(), "find".into()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         What::Tip(_) => ("tip".into(), String::new()),
+        // The volume of each app takes the place of the tiles.
+        What::Quick(Quick::Main) => ("quick".into(), st.mixer.to_string()),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -315,8 +317,10 @@ pub fn side(st: &State, w: &What) -> f32 {
 }
 /// The line above the scrolled part, see `Out::head`.
 pub fn head(ui: &Ui, w: &What) {
-    if *w == What::Start {
-        start::head(ui);
+    match w {
+        What::Start => start::head(ui),
+        What::Quick(Quick::Main) => quick::head_of_mixer(ui),
+        _ => {}
     }
 }
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.

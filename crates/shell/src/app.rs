@@ -876,8 +876,8 @@ impl App {
         }
         self.look_at_devices();
         let mixing = match self.panel() {
-            Some(What::Quick(Quick::Sound)) => true,
-            Some(What::Quick(Quick::Main)) => self.st.mixer,
+            // Also before anybody asks for the list: it comes out as a whole then, and not empty at first.
+            Some(What::Quick(Quick::Main | Quick::Sound)) => true,
             Some(What::Home) => self.st.cfg.home.media && self.st.track.is_some(),
             Some(What::Player) => true,
             _ => false,
@@ -1721,6 +1721,11 @@ impl App {
                 let louder = s.stepped.take().and_then(|(exe, v)| Some((st.owner.get(&st.wins.iter().find(|w| w.exe == exe)?.hwnd)?.clone(), v)));
                 // While a slider is being dragged it knows better.
                 let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
+                // But not about the apps, unless it is one of theirs. This is not told twice.
+                if matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume, ..)) && st.sound.sessions != s.sessions {
+                    st.sound.sessions.clone_from(&s.sessions);
+                    self.dirty |= topic::SOUND;
+                }
                 if !mine && st.sound != s {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
                     smooth_platform::indicator::volume_ends(s.volume <= 0.0 || s.volume >= 1.0);

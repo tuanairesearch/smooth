@@ -4,7 +4,7 @@ use crate::state::{Act, Field, State, What};
 use crate::ui::{draw_sprite, Bit, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use crate::views::home::Leaf;
-use smooth_compose::glass::{fade, go, put, scale, zoom};
+use smooth_compose::glass::{drive, fade, go, put, scale, zoom};
 use smooth_compose::parts::{glide, push, soft_edges, Caret, Frame, Lens, Marquee, Verse, Wave};
 use smooth_compose::play;
 use smooth_compose::reading::reads_rtl;
@@ -14,7 +14,7 @@ use smooth_core::config::{Edge, Island};
 use smooth_core::date::Date;
 use smooth_core::start::{Target, Tile, Zone};
 use smooth_core::{rect, Rect};
-use smooth_motion::{Motion, Spring};
+use smooth_motion::{Animated, Motion, Spring};
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -236,7 +236,8 @@ impl Tail {
     }
 }
 impl Body {
-    fn new(cx: &Cx, host: &ContainerVisual, area: Rect, total: f32, day: Option<Date>) -> Result<Body> {
+    /// `drawer`: what it lies in, if that is not the page.
+    fn new(cx: &Cx, page: &ContainerVisual, drawer: Option<&Drawer>, area: Rect, total: f32, day: Option<Date>) -> Result<Body> {
         let c = &cx.gfx.compositor;
         let k = cx.scale;
         let a = px(area, k);
@@ -254,7 +255,10 @@ impl Body {
         thumb.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(cx.st.pal.faint))?)?;
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
-        host.Children()?.InsertAtTop(&whole)?;
+        match drawer {
+            Some(d) => d.take(&whole, a.y)?,
+            None => page.Children()?.InsertAtTop(&whole)?,
+        }
         Ok(Body {
             whole,
             window,
@@ -400,6 +404,9 @@ impl Body {
             }
         }
         self.tail.as_mut().filter(|t| cx.st.came(&t.missed)).map_or(Ok(()), |t| t.paint(cx))
+    }
+    fn remove(&self) {
+        let _ = self.whole.Parent().and_then(|p| p.Children()).and_then(|c| c.Remove(&self.whole));
     }
     /// All of it that comes and goes as one.
     fn sides(&self) -> Result<Vec<Visual>> {
@@ -680,6 +687,75 @@ impl Body {
         self.paint(cx, w, false)?;
         glide(&self.scroller, 0.0, -(self.scroll * cx.scale).round(), None)?;
         self.mark(cx.scale, None, 0.0)
+    }
+}
+
+/// Two lists in one place: one is pulled out from under what is above them and pushes the other down and out of sight. Both
+/// hang on one number, so they never cover each other, and somebody can change their mind at any moment.
+struct Drawer {
+    window: ContainerVisual,
+    /// `p`: how far it is out, from 0 to 1. `h`: how high the place is.
+    props: CompositionPropertySet,
+    out: Animated,
+    open: bool,
+    /// In pixels of the page.
+    at: Rect,
+    /// The list that was pushed out, and how long it can still be seen.
+    gone: Option<(Body, Instant)>,
+}
+
+impl Drawer {
+    fn new(cx: &Cx, page: &ContainerVisual, at: Rect, open: bool) -> Result<Drawer> {
+        let c = &cx.gfx.compositor;
+        let (window, props) = (c.CreateContainerVisual()?, c.CreatePropertySet()?);
+        window.SetClip(&c.CreateInsetClip()?)?;
+        page.Children()?.InsertAtTop(&window)?;
+        let out = open as u8 as f32;
+        props.InsertScalar(h!("p"), out)?;
+        let mut d = Drawer { window, props, out: Animated::new(out), open, at: Rect::default(), gone: None };
+        d.place(at)?;
+        Ok(d)
+    }
+    fn place(&mut self, at: Rect) -> Result<()> {
+        if self.at == at {
+            return Ok(());
+        }
+        self.at = at;
+        self.window.SetOffset(Vector3 { X: at.x, Y: at.y, Z: 0.0 })?;
+        self.window.SetSize(Vector2 { X: at.w, Y: at.h })?;
+        self.props.InsertScalar(h!("h"), at.h)
+    }
+    /// Take in the list that is on show now. `y`: where it is on the page when nothing moves.
+    fn take(&self, list: &ContainerVisual, y: f32) -> Result<()> {
+        let (x, y) = (list.Offset()?.X - self.at.x, y - self.at.y);
+        list.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 })?;
+        // The one below is almost gone before it gets to the edge, or it would look cut off.
+        let (way, seen) = if self.open { ("(d.p - 1)", "d.p * 1.5 - 0.25") } else { ("d.p", "1 - d.p * 1.5") };
+        for (name, e) in [(h!("Offset.Y"), format!("{y} + {way} * d.h")), (h!("Opacity"), format!("Clamp({seen}, 0, 1)"))] {
+            let e = self.props.Compositor()?.CreateExpressionAnimationWithExpression(&HSTRING::from(e))?;
+            e.SetReferenceParameter(h!("d"), &self.props)?;
+            list.StartAnimation(name, &e)?;
+        }
+        self.window.Children()?.InsertAtTop(list)
+    }
+    /// Pull it out or push it back, from wherever it is. `shown`: the list that has to go. Returns the one that comes, if it
+    /// has not been out of sight yet.
+    fn turn(&mut self, cx: &Cx, open: bool, shown: Option<Body>) -> Result<Option<Body>> {
+        let (back, now) = (self.gone.take(), Instant::now());
+        self.open = open;
+        drive(&cx.gfx.compositor, &self.props, h!("p"), &mut self.out, open as u8 as f32, cx.motion.drawer(), now)?;
+        // Until less than half a pixel is missing.
+        let left = self.out.left(now, 0.5 / self.at.h.max(1.0));
+        self.gone = shown.map(|b| (b, now + left));
+        self.tick(now);
+        Ok(back.map(|b| b.0))
+    }
+    /// Returns when to call again.
+    fn tick(&mut self, now: Instant) -> Option<Instant> {
+        if let Some((b, _)) = self.gone.take_if(|g| now >= g.1) {
+            b.remove();
+        }
+        self.gone.as_ref().map(|g| g.1)
     }
 }
 
@@ -1058,6 +1134,8 @@ pub struct Page {
     missed: HashSet<String>,
     size: Rect,
     body: Option<Body>,
+    /// What that lies in, where it takes turns with another one.
+    drawer: Option<Drawer>,
     /// The list of the day, which scrolls apart from the other one.
     day: Option<Body>,
     leaves: Option<Leaves>,
@@ -1110,6 +1188,7 @@ impl Page {
             missed: HashSet::new(),
             size: Rect::default(),
             body: None,
+            drawer: None,
             day: None,
             leaves: None,
             again: false,
@@ -1152,7 +1231,7 @@ impl Page {
         let Some((area, total)) = room else {
             match was {
                 Some(b) if swap || b.day.is_some() => self.retire(cx, b, 0.0)?,
-                Some(b) => self.drop_part(&b.whole),
+                Some(b) => b.remove(),
                 None => {}
             }
             return Ok(None);
@@ -1160,7 +1239,7 @@ impl Page {
         let mut b = match was {
             Some(b) if !swap && b.area == area && b.total == total && b.day == day => b,
             was => {
-                let mut b = Body::new(cx, &self.root, area, total, day)?;
+                let mut b = Body::new(cx, &self.root, self.drawer.as_ref().filter(|_| day.is_none()), area, total, day)?;
                 if swap {
                     b.scroll = 0.0;
                     let side = views::side(cx.st, w);
@@ -1183,7 +1262,7 @@ impl Page {
                     // There is room for more of it now, which comes down from above.
                     let from = Some(old.scroll).filter(|s| *s != b.scroll && *w == What::Start && old.day == day);
                     if old.day == day {
-                        self.drop_part(&old.whole);
+                        old.remove();
                     } else {
                         self.retire(cx, old, 0.0)?;
                     }
@@ -1345,8 +1424,21 @@ impl Page {
         }
         self.parts(cx, soft, on)?;
         self.sprites(cx)?;
-        let (body, day) = (self.body.take(), self.day.take());
-        self.body = self.lay(cx, w, body, self.out.body, None, swap)?;
+        let (mut body, day) = (self.body.take(), self.day.take());
+        if let Some((at, open)) = self.out.drawer {
+            let at = px(at, k);
+            match &mut self.drawer {
+                Some(d) => {
+                    d.place(at)?;
+                    if d.open != open {
+                        body = d.turn(cx, open, body)?;
+                    }
+                }
+                None => self.drawer = Some(Drawer::new(cx, &self.root, at, open)?),
+            }
+        }
+        // In a drawer they change places by themselves.
+        self.body = self.lay(cx, w, body, self.out.body, None, swap && self.drawer.is_none())?;
         if let Some(b) = self.body.as_ref().filter(|_| self.apart.get()) {
             // Until there is room for all of it, it ends above what is at the lower edge.
             glass.lag(&b.window, h!("BottomInset"), p.h, -1)?;
@@ -2082,7 +2174,8 @@ impl Page {
             now < *t
         });
         let rolls = self.leaves.as_mut().and_then(|l| l.tick(now));
-        self.gone.iter().map(|g| g.2).chain(rolls).min()
+        let pushed = self.drawer.as_mut().and_then(|d| d.tick(now));
+        self.gone.iter().map(|g| g.2).chain(rolls).chain(pushed).min()
     }
 }
 
