@@ -77,6 +77,9 @@ A folder in Start has its own sheet. It grows from the icon's position in the sc
 returns to it with the retreat spring. The sheet stops taking clicks as soon as it starts to close. Reopening the same
 folder during that movement reuses the sheet and reverses the springs and fades.
 
+The settings grow in the same way out of the middle of the pill, whatever opened them. A panel that was open on it draws back at the
+same time. They go back into it when they are closed, and only fade if something else opens in the pill instead.
+
 Measured, because the documentation says otherwise: what the Windows spring animation calls `Period` is `1/ω`, not the time of one
 oscillation.
 
