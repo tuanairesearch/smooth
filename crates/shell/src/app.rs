@@ -122,6 +122,8 @@ pub enum Tick {
     Stopped,
     /// A list has stopped, so readers of the screen can be told where everything is now.
     Rested,
+    /// Nothing has scrolled for a while, and the screen may be drawn less often again.
+    Slow,
     /// Icons that blinked may have stopped.
     Blinks,
     /// What was plugged in has had time to get its letter.
@@ -401,6 +403,8 @@ pub struct App {
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
+    /// There while something scrolls.
+    pub fast: Option<smooth_platform::pace::Fast>,
     /// How many times in a row the screens could not be set up.
     failed: u32,
     /// How often in a row not everything could be painted.
@@ -585,6 +589,7 @@ impl App {
             sings: false,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
+            fast: None,
             failed: 0,
             unpainted: 0,
             told: None,
@@ -1069,6 +1074,7 @@ impl App {
             Tick::Level => self.level(),
             Tick::Rested => crate::uia::publish(self),
             Tick::Stopped => self.point_again(),
+            Tick::Slow => self.fast = None,
             Tick::Windows => {
                 self.windows();
                 self.look_around();

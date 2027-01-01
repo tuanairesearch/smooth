@@ -166,6 +166,13 @@ impl Fold {
     }
 }
 
+/// How a list goes to where it was scrolled to: when it set out, from where, how fast, and how it comes to rest.
+type Way = (Instant, f32, f32, Spring);
+/// Where it is on that way right now, and how fast it goes.
+fn along(way: Option<Way>, to: f32) -> (f32, f32) {
+    way.map_or((to, 0.0), |(since, from, speed, spring)| spring.sample(from, speed, to, since.elapsed().as_secs_f32()))
+}
+
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
 struct Tail {
     layer: Layer,
@@ -200,8 +207,8 @@ struct Body {
     scroll: f32,
     /// What was brought into the middle last.
     centre: Option<Rect>,
-    /// It is on its way to where it was scrolled to: when it set out, from where, how fast, and how it comes to rest.
-    way: Option<(Instant, f32, f32, Spring)>,
+    /// It is on its way to where it was scrolled to.
+    way: Option<Way>,
     /// A finger has pushed it, and can stop it.
     pushed: bool,
     /// Whose list it is, if it is the list of a day.
@@ -276,7 +283,11 @@ impl Body {
     }
     /// Where it is right now, and how fast it goes.
     fn at(&self) -> (f32, f32) {
-        self.way.map_or((self.scroll, 0.0), |(since, from, speed, spring)| spring.sample(from, speed, self.scroll, since.elapsed().as_secs_f32()))
+        along(self.way, self.scroll)
+    }
+    /// It can still be seen to move, and `by` is on in the same direction.
+    fn rolling(&self, by: f32) -> bool {
+        (self.scroll - self.at().0) * by.signum() > 8.0
     }
     /// The number of the last strip.
     fn last(&self, k: f32) -> i32 {
@@ -485,7 +496,7 @@ impl Body {
         self.paint(cx, w, false)?;
         let spring = cx.motion.follow().filter(|_| before.is_some()).map(|s| Spring::new(s.omega * 0.6, 1.0));
         glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
-        self.mark(cx.scale, spring)
+        self.mark(cx.scale, spring, 0.0)
     }
     fn moving_pins(&mut self, cx: &Cx, w: &What) -> Result<()> {
         let kids = self.scroller.Children()?;
@@ -584,13 +595,17 @@ impl Body {
     fn limit(&self) -> f32 {
         (self.total - self.area.h).max(0.0)
     }
-    /// Put the mark on the edge where lines end, as far down as the scrolling has got to.
-    fn mark(&self, k: f32, spring: Option<Spring>) -> Result<()> {
+    /// Put the mark on the edge where lines end, as far down as the scrolling has got to. `speed`: of the list, which it goes along with.
+    fn mark(&self, k: f32, spring: Option<Spring>, speed: f32) -> Result<()> {
         let (y, h) = self.marked();
         let w = if self.held { 6.0 } else { 3.0 };
         self.thumb.SetSize(Vector2 { X: (w * k).round(), Y: h * k })?;
         let x = if self.rtl { 1.0 } else { self.area.w - w - 1.0 };
-        glide(&self.thumb, (x * k).round(), y * k, spring)
+        match spring {
+            // To the side it only moves when it gets wider, and that is at once.
+            Some(s) => push(&self.thumb, y * k, speed * (self.area.h - h) / self.limit().max(1.0) * k, s),
+            None => glide(&self.thumb, (x * k).round(), y * k, None),
+        }
     }
     /// Where the mark is, and how long.
     fn marked(&self) -> (f32, f32) {
@@ -602,12 +617,21 @@ impl Body {
         if to == self.scroll {
             return Ok(());
         }
-        let (at, speed) = self.at();
-        self.way = spring.map(|s| (Instant::now(), at, speed, s));
+        let (was, before) = (self.way, self.scroll);
+        // Everything from where it is to where it goes will be seen.
+        let set_out = |(at, speed)| spring.map(|s| (Instant::now(), at, speed, s));
+        self.way = set_out(self.at());
         (self.scroll, self.pushed) = (to, false);
         self.paint(cx, w, false)?;
-        go(&self.scroller, h!("Offset.Y"), None, -(to * cx.scale).round(), spring, Duration::ZERO)?;
-        self.mark(cx.scale, spring)?;
+        // It has gone on meanwhile, and keeps the speed it has by now.
+        let now = along(was, before);
+        self.way = set_out(now);
+        let (y, speed) = (-(to * cx.scale).round(), now.1);
+        match spring {
+            Some(s) => push(&self.scroller, y, -speed * cx.scale, s)?,
+            None => put(&self.scroller, h!("Offset.Y"), y)?,
+        }
+        self.mark(cx.scale, spring, speed)?;
         self.glimpse(cx)
     }
     /// Go on as fast as a finger has pushed it, slower and slower, and no further than there is.
@@ -622,7 +646,7 @@ impl Body {
         (self.scroll, self.way, self.pushed) = (to, Some((Instant::now(), was, speed, spring)), true);
         self.paint(cx, w, false)?;
         push(&self.scroller, -(to * cx.scale).round(), -speed * cx.scale, spring)?;
-        self.mark(cx.scale, Some(spring))?;
+        self.mark(cx.scale, Some(spring), speed)?;
         self.glimpse(cx)
     }
     /// A finger has come down on it. If it is still on its way, it stays where it is.
@@ -655,7 +679,7 @@ impl Body {
         (self.scroll, self.way) = (at.clamp(0.0, self.limit()), None);
         self.paint(cx, w, false)?;
         glide(&self.scroller, 0.0, -(self.scroll * cx.scale).round(), None)?;
-        self.mark(cx.scale, None)
+        self.mark(cx.scale, None, 0.0)
     }
 }
 
@@ -1171,7 +1195,7 @@ impl Page {
                     }
                 }
                 // It must be in its place before it is seen for the first time.
-                b.mark(cx.scale, None)?;
+                b.mark(cx.scale, None, 0.0)?;
                 if *w == What::Start && b.limit() > 0.0 {
                     // Nothing is cut off there, so one would not know that there is more.
                     b.glimpse(cx)?;
@@ -1844,7 +1868,7 @@ impl Page {
     }
     pub fn nudge(&mut self, cx: &Cx, w: &What, way: f32) -> Result<()> {
         let Some(b) = &mut self.body else { return Ok(()) };
-        b.go(cx, w, b.scroll + way * views::start::TILE, cx.motion.scroll())
+        b.go(cx, w, b.scroll + way * views::start::TILE, cx.motion.scroll(b.rolling(way)))
     }
     pub fn spot(&self, p: Place) -> Option<&Spot> {
         match p {
@@ -1986,15 +2010,14 @@ impl Page {
     /// Returns whether there was anything to scroll. The list of the day scrolls when the pointer is on it,
     /// the other one from anywhere on the page.
     pub fn scroll(&mut self, cx: &Cx, w: &What, at: Option<(f32, f32)>, turn: crate::win::Wheel) -> Result<bool> {
+        let Some(b) = self.list(at) else { return Ok(false) };
+        let by = turn.distance(crate::win::wheel_lines(), b.area.h);
         // A touchpad brings its own momentum, and with a slower spring the list would trail behind the fingers.
         let (spring, far) = match *w == What::Start {
             _ if turn.fine => (cx.motion.trail(), 1.0),
-            start => (cx.motion.scroll(), if start { NOTCH } else { 1.0 }),
+            start => (cx.motion.scroll(b.rolling(by)), if start { NOTCH } else { 1.0 }),
         };
-        match self.list(at) {
-            Some(b) => b.go(cx, w, b.scroll + turn.distance(crate::win::wheel_lines(), b.area.h) * far, spring).map(|_| true),
-            None => Ok(false),
-        }
+        b.go(cx, w, b.scroll + by * far, spring).map(|_| true)
     }
     fn list(&mut self, at: Option<(f32, f32)>) -> Option<&mut Body> {
         let day = self.day.as_mut().filter(|b| b.limit() > 0.0 && at.is_some_and(|(x, y)| b.area.contains(x, y)));
@@ -2020,7 +2043,7 @@ impl Page {
     pub fn hold(&mut self, cx: &Cx, on: bool) -> Result<()> {
         let Some(b) = &mut self.body else { return Ok(()) };
         b.held = on;
-        b.mark(cx.scale, None)?;
+        b.mark(cx.scale, None, 0.0)?;
         fade(&b.thumb, None, on as u8 as f32, cx.motion.content_in(), Duration::ZERO)
     }
     /// Scroll until the mark is at `top`.
