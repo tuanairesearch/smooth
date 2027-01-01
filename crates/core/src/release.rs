@@ -11,22 +11,23 @@ const FILE: &str = if cfg!(target_arch = "aarch64") { "smooth-arm64.exe" } else 
 pub const LARGEST: u64 = 64 << 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Version(pub u32, pub u32, pub u32);
+pub struct Version(pub u32, pub u32, pub u32, pub u32);
 impl Version {
-    /// `0.2.0`, also with a `v` in front. A beta has more after that and is not for everybody, so it is none.
+    /// `0.7.1.2`, also with a `v` in front: the version of the original this is based on, and the number of the one here on top of it, from 0.
+    /// Without the last number, that is 0. A beta has more after that and is not for everybody, so it is none.
     pub fn parse(s: &str) -> Option<Version> {
         let mut n = s.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok().filter(|_| p.bytes().all(|b| b.is_ascii_digit())));
-        let v = Version(n.next()??, n.next()??, n.next()??);
+        let v = Version(n.next()??, n.next()??, n.next()??, n.next().unwrap_or(Some(0))?);
         n.next().is_none().then_some(v)
     }
-    /// The one that is running.
+    /// The one that is running. Cargo knows three numbers only, so in `Cargo.toml` the last one stands behind a plus: `0.7.1+2`.
     pub fn own() -> Version {
-        Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_default()
+        Version::parse(&env!("CARGO_PKG_VERSION").replace('+', ".")).unwrap_or_default()
     }
 }
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}.{}.{}", self.0, self.1, self.2)
+        write!(f, "{}.{}.{}.{}", self.0, self.1, self.2, self.3)
     }
 }
 
@@ -169,17 +170,19 @@ mod tests {
     #[test]
     fn versions() {
         let v = |s| Version::parse(s);
-        assert_eq!(v("v0.2.10"), Some(Version(0, 2, 10)));
+        assert_eq!((v("v0.2.10"), v("v0.7.1.12")), (Some(Version(0, 2, 10, 0)), Some(Version(0, 7, 1, 12))));
         assert!(v("0.2.10") > v("0.2.9") && v("1.0.0") > v("0.99.99"));
-        for bad in ["", "v", "1.2", "1.2.3.4", "0.3.0-beta", "1.+2.3", "1.2.99999999999"] {
+        // The next one here, and the first on top of a newer original.
+        assert!(v("0.7.1.10") > v("0.7.1.9") && v("0.7.1.1") > v("0.7.1") && v("0.7.2.0") > v("0.7.1.10"));
+        for bad in ["", "v", "1.2", "1.2.3.", "1.2.3.4.5", "0.7.1+2", "0.7.1.0-beta", "0.3.0-beta", "1.+2.3", "1.2.99999999999"] {
             assert_eq!(v(bad), None, "{bad}");
         }
-        assert_eq!(Version::own().to_string(), env!("CARGO_PKG_VERSION"));
+        assert_eq!(Version::own().to_string().rsplit_once('.'), env!("CARGO_PKG_VERSION").split_once('+'));
     }
     #[test]
     fn a_release() {
         let r = answer(|_| {}).unwrap();
-        assert_eq!((r.version, r.size), (Version(0, 3, 0), 3_000_000));
+        assert_eq!((r.version, r.size), (Version(0, 3, 0, 0), 3_000_000));
         assert!(r.sum.starts_with("ba7816bf"));
         assert_eq!(r.notes, [Note::Head("New".into()), Note::Item("Updates from the program itself, with notes".into()), Note::Item("Second".into()), Note::Text("Thanks!".into())]);
     }
@@ -207,19 +210,19 @@ mod tests {
     #[test]
     fn told_once() {
         let mut m = Memory::default();
-        assert!(m.tell(Version(0, 3, 0)) && !m.tell(Version(0, 3, 0)) && !m.tell(Version(0, 2, 9)) && m.tell(Version(0, 3, 1)));
+        assert!(m.tell(Version(0, 3, 0, 0)) && !m.tell(Version(0, 3, 0, 0)) && !m.tell(Version(0, 2, 9, 0)) && m.tell(Version(0, 3, 1, 0)));
     }
     #[test]
     fn after_an_update() {
         let mut m = Memory::default();
         // The very first start is no update.
-        assert_eq!(m.begin(Version(0, 2, 0)), None);
-        assert_eq!(m.begin(Version(0, 3, 0)), Some(News::Updated));
-        assert_eq!(m.begin(Version(0, 3, 0)), None);
+        assert_eq!(m.begin(Version(0, 2, 0, 0)), None);
+        assert_eq!(m.begin(Version(0, 3, 0, 0)), Some(News::Updated));
+        assert_eq!(m.begin(Version(0, 3, 0, 0)), None);
         // Back to an old one by hand.
-        assert_eq!(m.begin(Version(0, 2, 0)), None);
-        m.failed = "0.3.1".into();
-        assert_eq!(m.begin(Version(0, 2, 0)), Some(News::Failed("0.3.1".into())));
-        assert_eq!(m.begin(Version(0, 2, 0)), None);
+        assert_eq!(m.begin(Version(0, 2, 0, 0)), None);
+        m.failed = "0.3.1.0".into();
+        assert_eq!(m.begin(Version(0, 2, 0, 0)), Some(News::Failed("0.3.1.0".into())));
+        assert_eq!(m.begin(Version(0, 2, 0, 0)), None);
     }
 }

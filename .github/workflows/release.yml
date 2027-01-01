@@ -31,7 +31,8 @@ jobs:
       - name: The tag, the program and the changelog agree
         run: |
           v="${TAG#v}"
-          grep -qx "version = \"$v\"" Cargo.toml
+          # v0.7.1.2 is 0.7.1+2 in Cargo.toml.
+          grep -qx "version = \"${v%.*}+${v##*.}\"" Cargo.toml
           awk -v v="$v" '/^## /{on = ($2 == v)} on && !/^## /' CHANGELOG.md > notes.md
           grep -q '[^[:space:]]' notes.md
       - run: rustup update stable --no-self-update && rustup default stable
